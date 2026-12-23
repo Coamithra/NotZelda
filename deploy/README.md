@@ -16,15 +16,13 @@ Operational scripts and configs for the Hetzner CX22 host (`root@46.225.218.207`
 ssh root@46.225.218.207
 cd /opt/NotZelda
 git pull
+venv/bin/pip install -r requirements.txt
 bash deploy/setup_llamacpp.sh   # no-op once llama.cpp + model are in place
 systemctl restart notzelda
 journalctl -u notzelda -n 30 --no-pager
 ```
 
-`setup_llamacpp.sh` is safe in the deploy hot path: it short-circuits when the
-release tag and model file are already on disk. If you want to force a llama.cpp
-upgrade, set `LLAMACPP_VERSION=bXXXX bash deploy/setup_llamacpp.sh` (or just
-`rm /opt/llama.cpp/INSTALLED_VERSION` to re-pull `latest`).
+`setup_llamacpp.sh` is safe in the deploy hot path: it short-circuits when the pinned release tag and model file are already on disk. To upgrade llama.cpp, bump the `LLAMACPP_VERSION` default in the script, deploy, then `systemctl restart notzelda-llama` (the script only restarts it when the systemd unit changed) and check NPC chat. A one-off `LLAMACPP_VERSION=bXXXX` override is undone by the next routine deploy.
 
 ## First-time setup on a fresh box
 
@@ -58,7 +56,7 @@ upgrade, set `LLAMACPP_VERSION=bXXXX bash deploy/setup_llamacpp.sh` (or just
 
 | Var | Default | Purpose |
 |---|---|---|
-| `LLAMACPP_VERSION` | `latest` | GitHub release tag (e.g. `b9010`). Pin for reproducible deploys. |
+| `LLAMACPP_VERSION` | `b9025` | GitHub release tag, or `latest`. Pinned for reproducible deploys. |
 | `LLAMACPP_DIR` | `/opt/llama.cpp` | Where the release tarball is extracted. |
 | `MODELS_DIR` | `/opt/NotZelda/models` | Where GGUFs live (gitignored). |
 | `MODEL_FILE` | `gemma-2-2b-it-Q4_K_M.gguf` | GGUF filename inside `MODELS_DIR`. |
