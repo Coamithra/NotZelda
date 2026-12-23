@@ -61,10 +61,11 @@ function renderParticles() {
   const ctx = G.ui.ctx;
   for (const p of G.fx.particles) {
     const alpha = Math.max(0, p.life / p.maxLife);
-    const size = p.shrink ? p.size * alpha : p.size;
-    ctx.globalAlpha = alpha;
+    // Whole art pixels only, so particles sit on the same grid as the sprites
+    const size = Math.max(1, Math.round((p.shrink ? p.size * alpha : p.size) / SCALE)) * SCALE;
+    ctx.globalAlpha = Math.min(1, alpha * 1.6);
     ctx.fillStyle = p.color;
-    ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+    ctx.fillRect(Math.round(p.x - size / 2), Math.round(p.y - size / 2), size, size);
   }
   ctx.globalAlpha = 1;
 }
@@ -114,41 +115,22 @@ function spawnSlashArc(direction) {
   });
 }
 
-const ARC_ANGLES = {
-  down:  { start: Math.PI * 0.2,   end: Math.PI * 0.8 },
-  up:    { start: -Math.PI * 0.8,  end: -Math.PI * 0.2 },
-  right: { start: -Math.PI * 0.3,  end: Math.PI * 0.3 },
-  left:  { start: Math.PI * 0.7,   end: Math.PI * 1.3 },
-};
+const SLASH_TURN = { right: 0, down: 1, left: 2, up: 3 };  // quarter turns clockwise
 
 function renderSlashArcs() {
   const now = Date.now();
   G.fx.slashArcs = G.fx.slashArcs.filter(s => now - s.startTime < SLASH_ARC_DURATION);
-  const ctx = G.ui.ctx;
+  const ctx = G.ui.ctx, e = ART_ATLAS.slash;
   for (const s of G.fx.slashArcs) {
-    const progress = (now - s.startTime) / SLASH_ARC_DURATION;
-    const alpha = (1 - progress) * 0.7;
-    const cx = tileCenterX(s.x);
-    const cy = tileCenterY(s.y);
-    const angles = ARC_ANGLES[s.direction] || ARC_ANGLES.down;
-    const radius = TS * 0.5;
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = (3 - progress * 2) * SCALE;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, angles.start, angles.end);
-    ctx.stroke();
-    // Inner glow
-    ctx.globalAlpha = alpha * 0.4;
-    ctx.strokeStyle = "#aaeeff";
-    ctx.lineWidth = (5 - progress * 3) * SCALE;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, angles.start, angles.end);
-    ctx.stroke();
+    const frame = Math.min(e.f.length - 1, Math.floor((now - s.startTime) / SLASH_ARC_DURATION * e.f.length));
+    const vec = DIR_VECTORS[s.direction] || DIR_VECTORS.down;
+    // s.x/s.y is the tile in front; the arc sweeps around the swordsman's centre
+    ctx.save();
+    ctx.translate(Math.round(tileCenterX(s.x - vec.x)), Math.round(tileCenterY(s.y - vec.y)));
+    ctx.rotate((SLASH_TURN[s.direction] || 0) * Math.PI / 2);
+    ART.draw(ctx, "slash", frame, 2 * SCALE, -e.h / 2 * SCALE, SCALE);
+    ctx.restore();
   }
-  ctx.globalAlpha = 1;
-  ctx.lineCap = "butt";
 }
 
 // ── Floating Damage Numbers ──────────────────────────────────────
@@ -162,7 +144,7 @@ function renderFloatingTexts() {
   const now = Date.now();
   G.fx.floatingTexts = G.fx.floatingTexts.filter(t => now - t.startTime < FLOATING_TEXT_DURATION);
   const ctx = G.ui.ctx;
-  ctx.font = `bold ${10 * SCALE}px monospace`;
+  ctx.font = `${10 * SCALE}px ${UI_FONT}`;
   ctx.textAlign = "center";
   for (const t of G.fx.floatingTexts) {
     const progress = (now - t.startTime) / FLOATING_TEXT_DURATION;
@@ -170,11 +152,7 @@ function renderFloatingTexts() {
     const rise = progress * FLOATING_TEXT_RISE;
     const drawY = t.y - rise;
     ctx.globalAlpha = alpha;
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 3;
-    ctx.strokeText(t.text, t.x, drawY);
-    ctx.fillStyle = t.color;
-    ctx.fillText(t.text, t.x, drawY);
+    ART.outlined(ctx, t.text, t.x, drawY, t.color, "#1c1230", 6);
   }
   ctx.globalAlpha = 1;
   ctx.textAlign = "start";
@@ -182,9 +160,10 @@ function renderFloatingTexts() {
 
 // ── Monster Death Persistence (Corpses) ──────────────────────────
 
-function addCorpse(kind, x, y, width, height) {
+// Called when a death animation finishes; its last frame stays on the floor
+function addCorpse(kind, x, y, width, height, flip) {
   if (G.room.roomCorpses.length >= CORPSE_CAP) G.room.roomCorpses.shift();
-  G.room.roomCorpses.push({ kind, x, y, width: width || 1, height: height || 1 });
+  G.room.roomCorpses.push({ kind, x, y, width: width || 1, height: height || 1, flip });
 }
 
 function clearCorpses() {
@@ -195,38 +174,7 @@ function renderCorpses() {
   if (G.room.roomCorpses.length === 0) return;
   const ctx = G.ui.ctx;
   for (const c of G.room.roomCorpses) {
-    const dmScale = SCALE * Math.max(c.width, c.height);
-    const deathSprite = customDeathSprites[c.kind];
-    if (deathSprite && deathSprite.frames && deathSprite.frames.length > 0) {
-      // Draw the last death frame as the corpse
-      const mainSprite = customMonsterSprites[c.kind];
-      const eS = mainSprite?.resolution ? dmScale / mainSprite.resolution : dmScale;
-      const lastIdx = deathSprite.frames.length - 1;
-      const frame = deathSprite.frames[lastIdx];
-      if (frame.alpha != null) {
-        ctx.globalAlpha = frame.alpha;
-        drawLayers(ctx, c.x * TS, c.y * TS, frame.layers, eS, deathSprite.colors);
-        ctx.globalAlpha = 1;
-      } else {
-        drawLayers(ctx, c.x * TS, c.y * TS, frame, eS, deathSprite.colors);
-      }
-    } else {
-      // Fallback: simple colored splat for monsters without death sprites
-      const sprite = customMonsterSprites[c.kind];
-      const color = sprite && sprite.colors
-        ? Object.values(sprite.colors)[0] || "#555" : "#555";
-      const cx = c.x * TS + c.width * TS / 2;
-      const cy = c.y * TS + c.height * TS / 2 + 4 * SCALE;
-      ctx.globalAlpha = 0.3;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, 5 * SCALE, 3 * SCALE, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(cx - 2 * SCALE, cy + 1 * SCALE, 3 * SCALE, 2 * SCALE, 0.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
+    drawMonsterDeath(ctx, c.x * TS, c.y * TS, c.kind, monsterDeathFrames(c.kind) - 1, SCALE * Math.max(c.width, c.height), c.flip);
   }
 }
 
@@ -235,13 +183,20 @@ function renderCorpses() {
 function renderDamageVignette() {
   if (!G.fx.damageVignette || Date.now() > G.fx.damageVignette) return;
   const remaining = G.fx.damageVignette - Date.now();
-  const alpha = (remaining / VIGNETTE_DURATION) * 0.35;
   const ctx = G.ui.ctx;
-  const grad = ctx.createRadialGradient(CW / 2, CH / 2, CW * 0.25, CW / 2, CH / 2, CW * 0.65);
-  grad.addColorStop(0, "rgba(200,0,0,0)");
-  grad.addColorStop(1, `rgba(180,0,0,${alpha})`);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, CW, CH);
+  const cv = ART.cached("vignette", () => {
+    const w = CW / 6, h = CH / 6, c = ART.makeCanvas(w, h), g = c.getContext("2d");
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const q = Math.hypot((x + .5) / w * 2 - 1, (y + .5) / h * 2 - 1);
+      const step = Math.floor(Math.max(0, q - .62) * 7 + ((x + y) & 1 ? .3 : 0));
+      if (step > 0) { g.fillStyle = `rgba(200,16,48,${Math.min(5, step) / 5})`; g.fillRect(x, y, 1, 1); }
+    }
+    return c;
+  });
+  ctx.globalAlpha = Math.min(1, remaining / VIGNETTE_DURATION) * 0.6;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(cv, 0, 0, CW, CH);
+  ctx.globalAlpha = 1;
 }
 
 // ── Monster Spawn Pop ────────────────────────────────────────────
@@ -265,7 +220,7 @@ function spawnDustPuff(px, py, dir) {
   const vec = DIR_VECTORS[dir] || { x: 0, y: 0 };
   const cx = tileCenterX(px) - vec.x * TS * 0.3;
   const cy = tileCenterY(py + 0.5) - vec.y * TS * 0.3;
-  const dustColors = ["#c8b898", "#a09068", "#d0c0a0"];
+  const dustColors = ["#e4cda8", "#b99a78", "#fff3dc"];
   spawnBurst(cx, cy, 2, 1.2, 200, dustColors, [2 * SCALE, 3 * SCALE], { shrink: true });
 }
 

@@ -128,6 +128,7 @@ function registerCustomContent(msg) {
       if (!customTiles[tileId]) {
         customTiles[tileId] = recipe;
         delete tileCanvases[tileId];
+        SCENE.invalidate();
       }
       // Register walkable custom tiles so client-side prediction works
       if (recipe.walkable) WALKABLE.add(tileId);
@@ -166,6 +167,7 @@ function handleMessage(msg) {
       G.player.myHp = msg.hp;
       G.player.myMaxHp = msg.max_hp;
       G.debug.debugMode = !!msg.debug_mode;
+      document.body.classList.toggle("debug", G.debug.debugMode);
       G.debug.builtinTileIds = msg.builtin_tile_ids || [];
       G.debug.drawMode = false;
       G.debug.drawLMB = null;
@@ -200,6 +202,7 @@ function handleMessage(msg) {
       try {
         renderRoom();
         renderPlayers();
+        renderDarkness();
         renderUI();
       } finally {
         G.ui.ctx = savedCtx2;
@@ -269,8 +272,10 @@ function handleMessage(msg) {
         renderChargePreps();
         renderChargeTrails();
         renderPlayers();
+        if (!G.room.dark) renderDarkness();
         renderProjectiles();
         renderMonsterAttackFlashes();
+        if (G.room.dark) renderDarkness();
         renderNpcThinking();
         renderSpeechBubbles();
         renderItemPickups();
@@ -807,10 +812,8 @@ function handleMessage(msg) {
         // Prefer the server-authoritative is_boss flag; fall back to sprite
         // footprint only if absent (e.g. during a rolling deploy of an old server).
         const isBoss = mon.is_boss != null ? mon.is_boss : ((mon.width || 1) > 1 || (mon.height || 1) > 1);
-        G.room.dyingMonsters.push({ kind: mon.kind, x: msg.x, y: msg.y, frame: 0, nextTime: Date.now() + (isBoss ? 400 : DYING_MONSTER_FRAME_MS), width: mon.width || 1, height: mon.height || 1, is_boss: isBoss });
+        G.room.dyingMonsters.push({ kind: mon.kind, x: msg.x, y: msg.y, frame: 0, nextTime: Date.now() + (isBoss ? 400 : DYING_MONSTER_FRAME_MS), width: mon.width || 1, height: mon.height || 1, is_boss: isBoss, flip: mon._facesLeft });
         _mkList.splice(idx, 1);
-        // Juice: corpse persistence
-        addCorpse(mon.kind, msg.x, msg.y, mon.width, mon.height);
         // Juice: death particles in monster's sprite colors
         const monSprite = customMonsterSprites[mon.kind];
         const deathColors = monSprite && monSprite.colors
@@ -927,7 +930,7 @@ function handleMessage(msg) {
         const cy = hitMon.displayY * TS + (hitMon.height || 1) * TS / 2;
         spawnBurst(cx, cy, 5, 3, 300, ["#fff", "#ffee88", "#ffcc44"], [2 * SCALE, 4 * SCALE], { shrink: true });
         // Juice: floating damage number
-        spawnFloatingText(cx, hitMon.displayY * TS, "1", "#fff");
+        spawnFloatingText(cx, hitMon.displayY * TS, "1", "#ffd76a");
         // Juice: hit pause + tiny shake
         G.fx.hitPause = Date.now() + 40;
         triggerShake(1, 60);
@@ -1434,6 +1437,7 @@ function handleMessage(msg) {
         tilemap: msg.tilemap,
         exits: msg.exits || {},
         biome: msg.biome || "overworld",
+        dungeon_type: msg.dungeon_type || null,
         players: {},
         tombstones: {},
         monsters: (msg.monsters || []).map((m, idx) => ({

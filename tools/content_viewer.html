@@ -245,6 +245,9 @@ body { background: #1a1a2e; color: #e0e0e0; font-family: 'Consolas', 'Monaco', m
   <span id="bottomUsage"></span>
 </div>
 
+<script src="/art_data.js"></script>
+<script src="/art.js"></script>
+<script src="/scene.js"></script>
 <script src="/sprite_data.js"></script>
 <script src="/sprites.js"></script>
 <script src="/tiles.js"></script>
@@ -256,7 +259,6 @@ let libData = null;
 let selectedType = null;  // "monster", "tile", "room"
 let selectedId = null;
 
-const TILE_CODE_MAP = { "DW": 32, "DF": 33, "PL": 34, "SC": 35 };
 const TS = 32;   // tile size in pixels
 const TILE = 16; // tile grid (internal)
 const SCALE = 2; // pixel scale
@@ -483,6 +485,12 @@ function createRoomItem(entry) {
 const _animatedCanvases = []; // [{canvas, sprite, scale}]
 let _animFrame = 0;
 
+// Same outline-and-shading pass the game applies
+function drawPreviewFrame(ctx, sprite, frame, scale) {
+  const res = sprite.resolution || 1;
+  drawShadedLayers(ctx, 0, 0, sprite.frames[frame], sprite.colors, res, scale / res);
+}
+
 function renderMonsterThumb(canvas, monsterData) {
   const sprite = monsterData.sprite;
   if (!sprite || !sprite.frames || !sprite.frames[0]) return;
@@ -491,7 +499,7 @@ function renderMonsterThumb(canvas, monsterData) {
   _animatedCanvases.push(canvas);
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, 32, 32);
-  drawLayers(ctx, 0, 0, sprite.frames[0], 2, sprite.colors);
+  drawPreviewFrame(ctx, sprite, 0, 2);
 }
 
 function _animTick() {
@@ -503,7 +511,7 @@ function _animTick() {
     const ctx = canvas.getContext('2d');
     const s = canvas._scale;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawLayers(ctx, 0, 0, sprite.frames[frame], s, sprite.colors);
+    drawPreviewFrame(ctx, sprite, frame, s);
   }
   _drawRoomFrame();
 }
@@ -544,12 +552,7 @@ function renderRoomPreview(roomData) {
     customTiles[t.id] = t;
   }
 
-  // Clear custom tile cache entries
-  for (const k of Object.keys(tileCanvases)) {
-    if (typeof k === "string" && isNaN(Number(k))) {
-      delete tileCanvases[k];
-    }
-  }
+  SCENE.invalidate();
 
   // Register custom monster sprites
   if (libData) {
@@ -565,19 +568,11 @@ function renderRoomPreview(roomData) {
   const bgCanvas = document.createElement('canvas');
   bgCanvas.width = 480; bgCanvas.height = 352;
   const bgCtx = bgCanvas.getContext('2d');
-  const tilemap = roomData.tilemap;
-  for (let row = 0; row < tilemap.length; row++) {
-    for (let col = 0; col < tilemap[row].length; col++) {
-      const code = tilemap[row][col];
-      const tileId = TILE_CODE_MAP[code] !== undefined ? TILE_CODE_MAP[code] : code;
-      try {
-        bgCtx.drawImage(getTileCanvas(tileId, TS, TILE, SCALE), col * TS, row * TS);
-      } catch (e) {
-        bgCtx.fillStyle = '#333';
-        bgCtx.fillRect(col * TS, row * TS, TS, TS);
-      }
-    }
+  if (!ART.isReady()) {
+    ART.onReady(() => { if (_currentRoomData === roomData) renderRoomPreview(roomData); });
+    return;
   }
+  SCENE.paint(bgCtx, roomData.tilemap, { biome: "dungeon", dungeonType: "d1", outdoor: false }, SCALE, 0);
   _roomBgCache = bgCanvas;
 
   // Draw initial frame
@@ -696,7 +691,7 @@ function showMonsterDetails(entry) {
     c._scale = 4;
     _animatedCanvases.push(c);
     const ctx = c.getContext('2d');
-    drawLayers(ctx, 0, 0, d.sprite.frames[0], 4, d.sprite.colors);
+    drawPreviewFrame(ctx, d.sprite, 0, 4);
     previewDiv.appendChild(c);
 
     const label = document.createElement('span');

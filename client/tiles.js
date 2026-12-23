@@ -1,48 +1,29 @@
 // ---------------------------------------------------------------------------
-// Tile rendering — all tiles are data-driven via server-sent recipes
+// Tile registry. Rooms are painted by SCENE (scene.js); this file keeps the
+// server-sent tile data and the per-tile icons used by the draw palette,
+// debug views and the content viewer.
 // ---------------------------------------------------------------------------
 
 // Tile registry — populated from server data on room enter
 const customTiles = {};
 
-// Recipe interpreter — renders a tile from its colors + layers
-function runTileRecipe(c, TS, TILE, S, recipe) {
-  const colors = recipe.colors || {};
-
-  // Fill base color
-  c.fillStyle = colors.base || "#888";
-  c.fillRect(0, 0, TS, TS);
-
-  // Draw rect layers
-  const layers = recipe.layers || [];
-  for (const [colorKey, x, y, w, h] of layers) {
-    c.fillStyle = colors[colorKey] || colorKey;
-    c.fillRect(x * S, y * S, w * S, h * S);
-  }
-}
-
-// Pre-rendered tile cache
+// Pre-rendered icon cache (cleared per id when a recipe changes)
 const tileCanvases = {};
 
-function getTileCanvas(tileId, TS, TILE, SCALE) {
-  if (!tileCanvases[tileId]) {
-    const recipe = customTiles[tileId];
-    if (recipe) {
-      const tc = document.createElement("canvas");
-      tc.width = TS;
-      tc.height = TS;
-      runTileRecipe(tc.getContext("2d"), TS, TILE, SCALE, recipe);
-      tileCanvases[tileId] = tc;
-    } else {
-      // Fallback: magenta tile for unknown IDs
-      const tc = document.createElement("canvas");
-      tc.width = TS;
-      tc.height = TS;
-      const c = tc.getContext("2d");
-      c.fillStyle = "#ff00ff";
-      c.fillRect(0, 0, TS, TS);
-      tileCanvases[tileId] = tc;
-    }
+function getTileCanvas(tileId, TS) {
+  if (!ART.isReady() || !customTiles[tileId]) {
+    // Not cached: art or recipe may still arrive. Magenta marks an unknown ID.
+    const tc = ART.makeCanvas(TS, TS), c = tc.getContext("2d");
+    c.fillStyle = customTiles[tileId] ? "#2a1f45" : "#ff00ff";
+    c.fillRect(0, 0, TS, TS);
+    return tc;
   }
+  if (!tileCanvases[tileId]) tileCanvases[tileId] = SCENE.icon(tileId, TS);
   return tileCanvases[tileId];
+}
+
+// Draw one rect recipe (AI-generated tile) with the automatic shading pass
+function runTileRecipe(ctx, TS, TILE, SCALE, recipe) {
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(ART.shadeTile(recipe), 0, 0, TS, TS);
 }

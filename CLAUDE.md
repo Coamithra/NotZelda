@@ -43,6 +43,7 @@ When pushing to git make sure to update CLAUDE.md first!
 ├── mud_server.py          # Main entry point
 ├── worldgen.py            # Offline world generator (DO NOT run without permission)
 ├── client/                # Browser-served HTML + JS
+│   └── art/               # Sprite sheets (PNG) + UI font, atlas in client/art_data.js
 ├── server/                # Python modules imported by mud_server
 │   └── prompts/           # AI prompt templates ({{placeholder}} syntax)
 ├── audio/                 # All game audio
@@ -51,6 +52,7 @@ When pushing to git make sure to update CLAUDE.md first!
 ├── rooms/                 # .room data files + dungeon template subdirs
 ├── data/                  # tiles.json, monsters.json, npc_sprites.json
 ├── tools/                 # Dev utilities (renderers, content viewer, tests)
+│   └── art/               # Sprite sheet sources (Node, no deps) -> `node tools/art/build.js`
 ├── docs/                  # Architecture docs, system references, planning docs
 ├── deploy/                # Nginx config, redirect page, llama-server install scripts + systemd unit
 └── local_ignore/          # Local-only files (SSH keys, archives) — gitignored
@@ -61,7 +63,9 @@ When pushing to git make sure to update CLAUDE.md first!
 - **Client state**: all mutable state on shared `G` namespace (`game_state.js`) — sub-objects: `G.conn`, `G.player`, `G.room`, `G.ui`, `G.fx`, `G.debug`.
 - **Server state**: all mutable state on `GameState` singleton (`from server.state import game`).
 - **Player vs Avatar**: `Player` = session/identity (name, hp, room). `Avatar` = physical presence (x, y, direction). `player.avatar` is `None` during room transitions. Use `avatars_in_room()` for combat/targeting, `players_in_room()` for broadcasting.
-- **Data-driven**: tiles, monsters, NPC sprites loaded from JSON in `data/`. Tilemaps use 2-char codes (`"GR"`, `"DW"`). Sprites/tiles use `[colorKey, x, y, w, h]` rect layers. All rooms from `.room` files.
+- **Data-driven**: tiles, monsters, NPC sprites loaded from JSON in `data/`. Tilemaps use 2-char codes (`"GR"`, `"DW"`). AI-generated sprites/tiles use `[colorKey, x, y, w, h]` rect layers. All rooms from `.room` files.
+- **Art**: built-in art is PNG sprite sheets in `client/art/`, looked up by key in `client/art_data.js` (`mon_slime`, `obj_tree`, `item_key`…). `tools/art/*.js` generate them: run `node tools/art/build.js` after editing (`--check` reports drift, `--only=<sheet>` rebuilds one). Repainting a PNG by hand is fine, but a later full rebuild overwrites it. The rect recipes in `data/*.json` are still sent to clients but only drawn for AI-generated kinds, with an automatic outline/shading pass. `scene.js` paints rooms from the tilemap; a new built-in tile id must be added there. New static files need a `STATIC_FILES` entry in `mud_server.py` (and in `tools/content_viewer.py` if the viewer uses them).
+- **Light**: `renderDarkness()` covers torches, dark rooms and time of day. Outdoor rooms (`ow_*`, `town_square`, `clearing`, `forest_path`) follow a shared clock (24 real minutes per day, mostly daylight); it is visual only. Pin it with `/tweak` → Camera & Light.
 - **AI backend**: Claude CLI by default (`AI_BACKEND=cli`). `.env` must NOT set `AI_BACKEND=api`. Supports `cli`, `api`, `llamacpp` (local llama.cpp via [LLMFacade](https://github.com/Coamithra/LLMFacade) — formerly `ollama`, which is still accepted as a deprecated alias). Local-model knobs: `LLAMACPP_BASE_URL` (default `http://localhost:8080/v1`) and `LLAMACPP_MODEL`.
 - **Logging** via `server/log.py` — never use bare `print()`:
   - `log.debug(msg)` → sidebar + file + stdout
@@ -84,7 +88,7 @@ A full-codebase correctness/quality review (July 2026) lives in [docs/CODE_REVIE
 
 ## Key Gotchas
 
-- **Client script load order**: `game_state.js` → `tweak.js` → `title.js` → `tiles.js` → `sprite_data.js` → `sprites.js` → `music.js` → `renderer.js` → `fx.js` → `net.js` → inline init/gameLoop → `input.js`
+- **Client script load order**: `game_state.js` → `tweak.js` → `art_data.js` → `art.js` → `scene.js` → `title.js` → `tiles.js` → `sprite_data.js` → `sprites.js` → `music.js` → `renderer.js` → `fx.js` → `net.js` → inline init/gameLoop → `input.js`
 - **Import order** avoids circular deps: `constants` → `state` → `log` → `models` → `net` → `rooms` → `validation` → `dungeon_types` → `dungeon_topology` → `dungeons` → `quests` → `lifecycle` → `behavior_engine` → `commands` → `combat` → `debug_monsters` → `mud_server`.
 - **Command queue**: websocket messages append to `player.command_queue`, drained by `game_tick()`. Only `ping` handled directly.
 - **game_tick() is synchronous** — no `await` mid-tick. Messages batched as tuples, flushed after tick.
@@ -118,7 +122,7 @@ A full-codebase correctness/quality review (July 2026) lives in [docs/CODE_REVIE
 - **Controls**: direct input field + slider (when min/max defined) + -/+ buttons + reset per param
 - **Export**: copies all non-default values to clipboard as readable text
 - **Key files**: `client/tweak.js` (registry + UI), `client/client.html` (panel HTML/CSS), `server/commands.py` (`_cmd_tweak`, `_process_tweak`, `_process_tweak_monster`)
-- **Script load order**: `game_state.js` -> `tweak.js` -> `title.js` -> ... (tweak.js must load after game_state.js but before other scripts that call `registerTweak()`)
+- **Script load order**: `game_state.js` -> `tweak.js` -> `art_data.js` -> `art.js` -> `scene.js` -> `title.js` -> ... (tweak.js must load after game_state.js but before other scripts that call `registerTweak()`)
 
 ## Workflow Preferences
 

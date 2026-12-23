@@ -639,6 +639,14 @@ STATIC_FILES = {
     "/tiles.js": ("client/tiles.js", "application/javascript"),
     "/sprites.js": ("client/sprites.js", "application/javascript"),
     "/sprite_data.js": ("client/sprite_data.js", "application/javascript"),
+    "/art_data.js": ("client/art_data.js", "application/javascript"),
+    "/art.js": ("client/art.js", "application/javascript"),
+    "/scene.js": ("client/scene.js", "application/javascript"),
+    "/art/characters.png": ("client/art/characters.png", "image/png"),
+    "/art/monsters.png": ("client/art/monsters.png", "image/png"),
+    "/art/textures.png": ("client/art/textures.png", "image/png"),
+    "/art/scenery.png": ("client/art/scenery.png", "image/png"),
+    "/art/items.png": ("client/art/items.png", "image/png"),
 }
 
 CONTENT_TYPES = {
@@ -651,6 +659,7 @@ CONTENT_TYPES = {
 
 def serve_file(path: str):
     """Read and return a static file."""
+    path = path.split("?", 1)[0]  # sheets are requested with a ?v= cache tag
     if path in STATIC_FILES:
         filename, ctype = STATIC_FILES[path]
         filepath = PROJECT_ROOT / filename
@@ -707,7 +716,7 @@ async def handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWri
         content_type = "application/json"
         response_body = b""
 
-        if method == "GET" and (path == "/" or path in STATIC_FILES):
+        if method == "GET" and (path == "/" or path.split("?", 1)[0] in STATIC_FILES):
             data, ctype = serve_file(path)
             if data:
                 content_type = ctype

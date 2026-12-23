@@ -30,102 +30,51 @@ const WATER_TILES = new Set();
 let _mistStrength;
 let _mistRoom;
 
-// Cache CanvasGradients keyed by quantized radius so we don't allocate one per tile
-// per frame. Each gradient is built at the origin (0,0) at full opacity; callers
-// translate the context to position it and use globalAlpha to modulate brightness
-// (all color stops scale linearly with the alpha multiplier, so this is exact).
-const _gradientCache = new Map();
-const _GRADIENT_CACHE_MAX = 128;
-function _cachedRadialGradient(key, radius, buildStops) {
-  let grad = _gradientCache.get(key);
-  if (grad === undefined) {
-    if (_gradientCache.size >= _GRADIENT_CACHE_MAX) _gradientCache.clear();
-    grad = G.ui.ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
-    buildStops(grad);
-    _gradientCache.set(key, grad);
-  }
-  return grad;
+// Rooms open to the sky: these follow the time of day
+const OUTDOOR_ROOMS = new Set(["town_square", "clearing", "forest_path"]);
+function isOutdoors() {
+  const id = (G.room.currentRoom && G.room.currentRoom.room_id) || "";
+  return id.startsWith("ow_") || OUTDOOR_ROOMS.has(id);
+}
+
+function _roomScene(tilemap) {
+  const room = G.room.currentRoom;
+  return SCENE.get(tilemap, { biome: room.biome, dungeonType: room.dungeon_type, outdoor: isOutdoors() });
+}
+
+function currentScene() {
+  const room = G.room.currentRoom;
+  return room && room.tilemap && ART.isReady() ? _roomScene(room.tilemap) : null;
 }
 
 function renderRoom() {
-  if (!G.room.currentRoom) return;
-  const tm = G.room.currentRoom.tilemap;
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      G.ui.ctx.drawImage(getTileCanvas(tm[r][c], TS, TILE, SCALE), c * TS, r * TS);
-    }
-  }
-}
+  const scene = currentScene();
+  if (!scene) return;
+  const ctx = G.ui.ctx, now = performance.now();
+  SCENE.drawGround(ctx, scene, SCALE, now);
 
-function renderRevealedTiles() {
-  const reveal = G.room.revealTilemap;
-  if (!reveal || !G.room.currentRoom) return;
-  const tm = G.room.currentRoom.tilemap;
-
-  // Collect lantern holders with positions
+  // Lantern light uncovers the hidden layout beneath the water
+  if (!G.room.revealTilemap) return;
   const lights = [];
-  if (G.player.playerFlags.has("has_lantern")) {
-    lights.push({ x: G.player.displayX, y: G.player.displayY });
-  }
+  if (G.player.playerFlags.has("has_lantern")) lights.push([G.player.displayX, G.player.displayY]);
   for (const name of G.room.lanternHolders) {
-    if (name === G.player.myName) continue;
-    const op = G.room.otherPlayers[name];
-    if (op) lights.push({ x: op.displayX, y: op.displayY });
+    const op = name !== G.player.myName && G.room.otherPlayers[name];
+    if (op) lights.push([op.displayX, op.displayY]);
   }
-  if (lights.length === 0) return;
-
-  const radiusSq = LANTERN_RADIUS * LANTERN_RADIUS;
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      if (tm[r][c] === reveal[r][c]) continue; // no difference — skip
-      // Check if this tile is within any lantern holder's radius
-      const tcx = c + 0.5;
-      const tcy = r + 0.5;
-      let lit = false;
-      for (const l of lights) {
-        const lx = l.x + 0.5; // player center
-        const ly = l.y + 0.5;
-        const dx = tcx - lx;
-        const dy = tcy - ly;
-        if (dx * dx + dy * dy <= radiusSq) { lit = true; break; }
-      }
-      if (lit) {
-        G.ui.ctx.drawImage(getTileCanvas(reveal[r][c], TS, TILE, SCALE), c * TS, r * TS);
-      }
-    }
-  }
-}
-
-function renderBrightTiles() {
-  if (!G.room.currentRoom) return;
-  const tm = G.room.currentRoom.tilemap;
-  const t = performance.now() / 1000;
-  const ctx = G.ui.ctx;
+  if (!lights.length) return;
   ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const recipe = customTiles[tm[r][c]];
-      if (!recipe || !recipe.bright) continue;
-      const cx = tileCenterX(c);
-      const cy = tileCenterY(r);
-      // Organic flicker from two sine waves at different frequencies
-      const flicker = 0.3 + 0.15 * Math.sin(t * 8.3 + c * 2.1) + 0.1 * Math.sin(t * 13.7 + r * 3.3);
-      // Quantize radius to 2px buckets so the gradient can be cached across tiles/frames.
-      const radius = Math.round((TS * 1.8 + TS * 0.4 * Math.sin(t * 5.1 + c + r)) / 2) * 2;
-      const grad = _cachedRadialGradient(`b${radius}`, radius, (g) => {
-        g.addColorStop(0, "rgba(255, 170, 50, 0.35)");
-        g.addColorStop(0.5, "rgba(200, 100, 20, 0.12)");
-        g.addColorStop(1, "rgba(0, 0, 0, 0)");
-      });
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.globalAlpha = flicker;
-      ctx.fillStyle = grad;
-      ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
-      ctx.restore();
+  ctx.beginPath();
+  // Circle built from whole art pixels, so its edge matches the rest of the scene
+  const r = Math.round(LANTERN_RADIUS * TILE);
+  for (const [x, y] of lights) {
+    const cx = Math.round(x * TILE + TILE / 2), cy = Math.round(y * TILE + TILE / 2);
+    for (let dy = -r; dy < r; dy++) {
+      const half = Math.round(Math.sqrt(r * r - (dy + .5) * (dy + .5)));
+      ctx.rect((cx - half) * SCALE, (cy + dy) * SCALE, half * 2 * SCALE, SCALE);
     }
   }
+  ctx.clip();
+  SCENE.drawGround(ctx, _roomScene(G.room.revealTilemap), SCALE, now);
   ctx.restore();
 }
 
@@ -158,21 +107,19 @@ function renderWaterMist() {
     const alpha = 0.04 + 0.03 * Math.sin(t * 1.2 + i * 2.3);
     const w = 100 + 40 * Math.sin(t * 0.5 + i);
     const h = 20 + 10 * Math.sin(t * 0.7 + i * 1.1);
-    // Quantize radius to 2px buckets so the gradient can be cached; brightness comes
-    // from globalAlpha (all stops scale linearly with alpha, so output is identical).
-    const radius = Math.round((w / 2) / 2) * 2;
-    const grad = _cachedRadialGradient(`m${radius}`, radius, (g) => {
-      g.addColorStop(0, "rgba(180, 210, 240, 1)");
-      g.addColorStop(0.6, "rgba(140, 180, 220, 0.5)");
-      g.addColorStop(1, "rgba(100, 150, 200, 0)");
+    const cv = ART.cached("mist", () => {
+      const c = ART.makeCanvas(48, 14), g = c.getContext("2d");
+      for (let y = 0; y < 14; y++) for (let x = 0; x < 48; x++) {
+        const q = ((x - 23.5) / 24) ** 2 + ((y - 6.5) / 7) ** 2;
+        if (q < 1 && (q < .35 || ((x + y) & 1))) { g.fillStyle = q < .35 ? "rgba(205,232,240,1)" : "rgba(170,210,228,.8)"; g.fillRect(x, y, 1, 1); }
+      }
+      return c;
     });
-    ctx.save();
-    ctx.translate(baseX, baseY + wobble);
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = grad;
-    ctx.fillRect(-w / 2, -h, w, h * 2);
-    ctx.restore();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(cv, Math.round((baseX - w / 2) / SCALE) * SCALE, Math.round((baseY + wobble - h) / SCALE) * SCALE, 48 * SCALE, 14 * SCALE);
   }
+  ctx.globalAlpha = 1;
   // Subtle overall blue tint
   const tintAlpha = 0.03 + 0.01 * Math.sin(t * 0.6);
   ctx.fillStyle = `rgba(100, 160, 220, ${tintAlpha})`;
@@ -208,103 +155,108 @@ function renderWaterWalkEffect() {
     if (footTy < 0 || footTy >= ROWS || footTx < 0 || footTx >= COLS) continue;
     if (!WATER_TILES.has(tm[footTy][footTx])) continue;
 
-    // Draw expanding ripple rings at feet
-    const cx = (w.x + 0.5) * TS;
-    const cy = (w.y + 0.85) * TS;
-    for (let ring = 0; ring < 3; ring++) {
-      const phase = (t * 1.2 + ring * 0.33) % 1.0;
-      const radius = (8 + phase * 18) * SCALE;
-      const alpha = 0.35 * (1.0 - phase);
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, radius, radius * 0.5, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(140, 200, 255, ${alpha})`;
-      ctx.lineWidth = 1.5 * SCALE;
-      ctx.stroke();
+    // Expanding ripple rings at the feet
+    for (let ring = 0; ring < 2; ring++) {
+      const frame = Math.floor((t * 5 + ring * 2) % 4);
+      ART.draw(ctx, "ripple", frame, (w.x * 16 - 4) * SCALE, (w.y * 16 + 8) * SCALE, SCALE);
     }
   }
   ctx.restore();
 }
 
-// --- Darkness / Fog-of-war ---
-// Offscreen canvas used to composite the darkness overlay
-let _darkCanvas = null;
-let _darkCtx = null;
-
+// --- Light: torches, darkness and time of day ---
 let LANTERN_RADIUS = 3.5;
 let NO_LANTERN_RADIUS = 0.75;
 let BRIGHT_TILE_RADIUS = 3.0;
+let DAY_LENGTH_MIN = 24;      // real minutes per in-game day (shared: driven by the wall clock)
+let TIME_OF_DAY = -1;         // 0..1 pins the clock (tweak panel); -1 = running
+
+// [time, ambient rgb, low-sun slant]
+const DAY_KEYS = [
+  [0.00, [1.0, .82, .78], .8], [0.06, [1, 1, 1], 0], [0.60, [1, 1, 1], 0], [0.69, [1.0, .78, .70], 1],
+  [0.76, [.62, .54, .78], .2], [0.80, [.42, .50, .86], 0], [0.93, [.42, .50, .86], 0], [1.00, [1.0, .82, .78], .8],
+];
+function daylight() {
+  const t = TIME_OF_DAY >= 0 ? Math.min(TIME_OF_DAY, .9999) : (Date.now() / 60000 / DAY_LENGTH_MIN) % 1;
+  let i = 0;
+  while (i < DAY_KEYS.length - 2 && DAY_KEYS[i + 1][0] <= t) i++;
+  const [t0, a, s0] = DAY_KEYS[i], [t1, b, s1] = DAY_KEYS[i + 1], k = (t - t0) / (t1 - t0);
+  return { amb: a.map((v, n) => v + (b[n] - v) * k), slant: s0 + (s1 - s0) * k };
+}
+
+const LIGHT_RADIUS = { fire: 52, algae: 40, shell: 54, portal: 52 };  // art px
+const FLICKER_AMP = 0.12;     // tiles of radius variation
 
 function renderDarkness() {
-  if (!G.room.dark) return;
+  _renderLight();
+  renderNameTags();
+}
 
-  // Lazy-init offscreen canvas
-  if (!_darkCanvas || _darkCanvas.width !== CW || _darkCanvas.height !== CH) {
-    _darkCanvas = document.createElement("canvas");
-    _darkCanvas.width = CW;
-    _darkCanvas.height = CH;
-    _darkCtx = _darkCanvas.getContext("2d");
+function _renderLight() {
+  const scene = currentScene();
+  if (!scene) return;
+  const ctx = G.ui.ctx, now = performance.now(), t = now / 1000, room = G.room.currentRoom;
+  const dark = G.room.dark ? (typeof G.room.dark === "number" ? G.room.dark : 0.93) : 0;
+  const outdoor = isOutdoors(), lights = [];
+  let amb = [1, 1, 1], slant = 0, clouds = 0, vignette = false;
+  if (dark) {
+    amb = [1 - dark * .985, 1 - dark * .99, 1 - dark * .93];
+  } else if (outdoor) {
+    ({ amb, slant } = daylight());
+    clouds = room.biome === "town" ? .7 : 1;
+  } else if (room.biome === "dungeon") {
+    vignette = true;
+    amb = room.dungeon_type === "d2" ? [.60, .72, .86] : [.60, .56, .78];
+  } else {
+    amb = room.biome === "cave" ? [.62, .58, .76] : [.84, .77, .76];
+  }
+  const level = (amb[0] + amb[1] + amb[2]) / 3;
+
+  // Lanterns (and the faint glow everyone has without one)
+  const carry = (x, y, lantern, phase) => {
+    const flick = Math.sin(t * 2.3 + phase) * FLICKER_AMP + Math.sin(t * 5.7 + phase) * (FLICKER_AMP * 0.3);
+    const cx = x * 16 + 8, cy = y * 16 + 8 - (lantern ? 0 : 4);   // the faint glow sits on the face, not the feet
+    if (dark) lights.push({ x: cx, y: cy, r: Math.max(.1, (lantern ? LANTERN_RADIUS : NO_LANTERN_RADIUS) + flick) * 16, kind: lantern ? "lantern" : "self", hard: true });
+    else if (level < .85) lights.push({ x: cx, y: cy, r: (lantern ? 3.6 : 2.8) * 16, kind: lantern ? "lantern" : "self", k: lantern ? .8 : .5 });
+  };
+  if (G.player.myPlayer) carry(G.player.displayX, G.player.displayY, G.player.playerFlags.has("has_lantern"), 0);
+  for (const [name, op] of Object.entries(G.room.otherPlayers)) {
+    const lantern = G.room.lanternHolders.has(name);
+    if (lantern || !dark) carry(op.displayX, op.displayY, lantern, name.charCodeAt(0) * 0.7);
   }
 
-  const dCtx = _darkCtx;
-  const ctx = G.ui.ctx;
-
-  // Fill with darkness
-  dCtx.globalCompositeOperation = "source-over";
-  dCtx.fillStyle = "black";
-  dCtx.fillRect(0, 0, CW, CH);
-
-  // Punch light holes using destination-out
-  dCtx.globalCompositeOperation = "destination-out";
-
-  // Helper: punch a radial gradient circle
-  function punchLight(cx, cy, radius) {
-    const r = radius * TS;
-    const grad = dCtx.createRadialGradient(cx, cy, 0, cx, cy, r);
-    grad.addColorStop(0, "rgba(0,0,0,1)");
-    grad.addColorStop(0.7, "rgba(0,0,0,0.8)");
-    grad.addColorStop(1, "rgba(0,0,0,0)");
-    dCtx.fillStyle = grad;
-    dCtx.fillRect(cx - r, cy - r, r * 2, r * 2);
-  }
-
-  // Light flicker — subtle oscillation for atmosphere
-  const now = performance.now() / 1000;
-  const FLICKER_AMP = 0.12; // tiles of radius variation
-  const playerFlicker = Math.sin(now * 2.3) * FLICKER_AMP + Math.sin(now * 5.7) * (FLICKER_AMP * 0.3);
-
-  // Local player light
-  const hasLantern = G.player.playerFlags.has("has_lantern");
-  const playerRadius = (hasLantern ? LANTERN_RADIUS : NO_LANTERN_RADIUS) + playerFlicker;
-  const px = G.player.displayX * TS + TS / 2;
-  const py = G.player.displayY * TS + TS / 2;
-  punchLight(px, py, playerRadius);
-
-  // Other players with lanterns
-  for (const name of G.room.lanternHolders) {
-    if (name === G.player.myName) continue;
-    const op = G.room.otherPlayers[name];
-    if (op) {
-      // Offset phase per player so lights don't flicker in sync
-      const h = name.charCodeAt(0) * 0.7;
-      const otherFlicker = Math.sin(now * 2.3 + h) * FLICKER_AMP + Math.sin(now * 5.7 + h) * (FLICKER_AMP * 0.3);
-      punchLight(op.displayX * TS + TS / 2, op.displayY * TS + TS / 2, LANTERN_RADIUS + otherFlicker);
+  // Fixed lights. In dark rooms the server's list decides, at the original reach.
+  if (dark) {
+    G.room.lightSources.forEach(([col, row], i) => {
+      const s = scene.lights.find(l => l.c === col && l.r === row);
+      const flick = Math.sin(t * 3.1 + i * 2.0) * FLICKER_AMP + Math.sin(t * 7.3 + i * 1.3) * (FLICKER_AMP * 0.4);
+      lights.push({ x: col * 16 + 8, y: row * 16 + 8, r: (BRIGHT_TILE_RADIUS + flick) * 16, kind: s ? s.kind : "fire", hard: true });
+    });
+  } else if (level < .97) {
+    scene.lights.forEach((l, i) => {
+      const flick = l.kind === "fire" ? 1 + .045 * Math.sin(t * 3.1 + i * 2) + .03 * Math.sin(t * 7.3 + i) : 1 + .05 * Math.sin(t * 1.6 + i);
+      lights.push({ x: l.x, y: l.y, r: (l.big ? 66 : LIGHT_RADIUS[l.kind]) * flick, kind: l.kind });
+    });
+    // Danger zones light themselves, so telegraphs are as clear in a dungeon as in a field
+    for (const m of G.room.monsters) {
+      const a = m.action;
+      if (!a) continue;
+      if (a.type === "area_warmup") lights.push({ x: (a.x + (a.areaWidth || 1) / 2) * 16, y: (a.y + (a.areaHeight || 1) / 2) * 16, r: (a.range + 1.5) * 20, kind: "warn" });
+      else if (a.type === "teleport_warmup" && a.damageRadius > 0 && a.targetX !== undefined) lights.push({ x: a.targetX * 16 + 8, y: a.targetY * 16 + 8, r: (a.damageRadius + 1.5) * 20, kind: "warn" });
+      else if (a.type === "charge_warmup") for (const [tx, ty] of a.lane) lights.push({ x: tx * 16 + 8, y: ty * 16 + 8, r: 22, kind: "warn" });
     }
+    // Loot catches the light, so it never reads as part of the floor
+    for (const it of G.room.dungeonGroundItems) lights.push({ x: it.x * 16 + 8, y: it.y * 16 + 8, r: 24, kind: "loot" });
+    for (const hp of G.room.heartPickups) lights.push({ x: hp.x * 16 + 8, y: hp.y * 16 + 8, r: 22, kind: "loot" });
+    for (const p of G.fx.projectiles) lights.push({ x: p.displayX * 16 + 8, y: p.displayY * 16 + 8, r: 24, kind: "shot", k: .8 });
   }
+  if (level < .97 || clouds || slant) SCENE.renderLight(ctx, CW, CH, { amb, clouds: clouds * Math.min(1, level), slant, vignette, lights }, now);
 
-  // Static light sources (sconces, braziers, fireplaces)
-  for (let i = 0; i < G.room.lightSources.length; i++) {
-    const [col, row] = G.room.lightSources[i];
-    // Each light source gets its own phase offset
-    const torchFlicker = Math.sin(now * 3.1 + i * 2.0) * FLICKER_AMP + Math.sin(now * 7.3 + i * 1.3) * (FLICKER_AMP * 0.4);
-    punchLight(col * TS + TS / 2, row * TS + TS / 2, BRIGHT_TILE_RADIUS + torchFlicker);
-  }
-
-  // Composite the darkness onto the main canvas
-  // Support variable opacity — numeric dark value (e.g. 0.5) or default 0.93
-  dCtx.globalCompositeOperation = "source-over"; // reset
+  // A little bloom on the flames themselves
+  const glow = { fire: "255,150,60", algae: "90,255,190", shell: "120,255,225", portal: "190,110,255" };
   ctx.save();
-  ctx.globalAlpha = typeof G.room.dark === "number" ? G.room.dark : 0.93;
-  ctx.drawImage(_darkCanvas, 0, 0);
+  ctx.globalCompositeOperation = "lighter";
+  scene.lights.forEach((l, i) => drawGlow(ctx, l.x * SCALE, (l.y - (l.kind === "fire" ? 4 : 0)) * SCALE, (l.big ? 17 : 13) * SCALE, glow[l.kind], .15 + .05 * Math.sin(t * 6 + i * 2)));
   ctx.restore();
 }
 
@@ -334,9 +286,9 @@ function updateDyingMonsters() {
     const isBoss = dm.is_boss != null ? dm.is_boss : ((dm.width || 1) > 1 || (dm.height || 1) > 1);
     advanceFrame(dm, isBoss ? 400 : DYING_MONSTER_FRAME_MS, now);
     // Death sprites have up to 4 frames; last frame lingers as a corpse (rendered by renderCorpses)
-    const deathSprite = customDeathSprites[dm.kind];
-    const maxFrames = deathSprite && deathSprite.frames ? deathSprite.frames.length : 3;
-    return dm.frame < maxFrames;
+    if (dm.frame < monsterDeathFrames(dm.kind)) return true;
+    addCorpse(dm.kind, dm.x, dm.y, dm.width, dm.height, dm.flip);
+    return false;
   });
 }
 
@@ -358,41 +310,48 @@ function updateAttackEffects() {
 }
 
 function renderProjectiles() {
+  const ctx = G.ui.ctx, frame = Math.floor(performance.now() / 70);
   for (const p of G.fx.projectiles) {
-    const px = tileCenterX(p.displayX);
-    const py = tileCenterY(p.displayY);
-    const r = 3 * SCALE;
-    // Glow
-    G.ui.ctx.globalAlpha = 0.3;
-    G.ui.ctx.fillStyle = p.color;
-    G.ui.ctx.beginPath();
-    G.ui.ctx.arc(px, py, r * 2, 0, Math.PI * 2);
-    G.ui.ctx.fill();
-    // Core
-    G.ui.ctx.globalAlpha = 1;
-    G.ui.ctx.fillStyle = p.color;
-    G.ui.ctx.beginPath();
-    G.ui.ctx.arc(px, py, r, 0, Math.PI * 2);
-    G.ui.ctx.fill();
+    const px = tileCenterX(p.displayX), py = tileCenterY(p.displayY);
+    drawGroundShadow(ctx, px, py + 6 * SCALE, 0, SCALE);
+    const [r, g, b] = [1, 3, 5].map(i => parseInt((p.color || "#ffffff").slice(i, i + 2), 16) || 0);
+    drawGlow(ctx, px, py, 11 * SCALE, `${r},${g},${b}`, .4);
+    const c = ART.isReady() && ART.tinted("orb", frame % 4, p.color || "#ffffff");
+    if (!c) continue;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(c, Math.round(px - c.width * SCALE / 2), Math.round(py - c.height * SCALE / 2), c.width * SCALE, c.height * SCALE);
+    ctx.globalAlpha = .9;   // white-hot centre stays readable on any colour
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(Math.round(px) - SCALE, Math.round(py) - SCALE, 2 * SCALE, 2 * SCALE);
+    ctx.globalAlpha = 1;
+  }
+}
+
+// Danger tiles share one bright outline, so the area reads as a single shape
+function _drawDanger(tiles, key, frame, line) {
+  const ctx = G.ui.ctx, inside = new Set(tiles.map(([x, y]) => x + "," + y));
+  for (const [x, y] of tiles) ART.draw(ctx, key, frame, x * TS, y * TS, SCALE);
+  ctx.fillStyle = line;
+  for (const [x, y] of tiles) {
+    if (!inside.has(`${x},${y - 1}`)) ctx.fillRect(x * TS, y * TS, TS, SCALE);
+    if (!inside.has(`${x},${y + 1}`)) ctx.fillRect(x * TS, (y + 1) * TS - SCALE, TS, SCALE);
+    if (!inside.has(`${x - 1},${y}`)) ctx.fillRect(x * TS, y * TS, SCALE, TS);
+    if (!inside.has(`${x + 1},${y}`)) ctx.fillRect((x + 1) * TS - SCALE, y * TS, SCALE, TS);
   }
 }
 
 function _renderWarningCircle(x, y, range, aw, ah, progress, elapsed) {
-  const pulse = 0.15 + 0.15 * Math.sin(elapsed / 80);
-  G.ui.ctx.globalAlpha = pulse;
-  G.ui.ctx.fillStyle = progress > 0.85 ? "#ff4400" : "#ff8800";
+  const hot = progress > 0.85, tiles = [];
   for (let dy = -range; dy <= range + ah - 1; dy++) {
     for (let dx = -range; dx <= range + aw - 1; dx++) {
       const nearX = Math.max(0, Math.min(dx, aw - 1));
       const nearY = Math.max(0, Math.min(dy, ah - 1));
-      if (Math.abs(dx - nearX) + Math.abs(dy - nearY) <= range) {
-        const tx = x + dx, ty = y + dy;
-        if (tx >= 0 && tx < COLS && ty >= 0 && ty < ROWS) {
-          G.ui.ctx.fillRect(tx * TS, ty * TS, TS, TS);
-        }
-      }
+      const tx = x + dx, ty = y + dy;
+      if (Math.abs(dx - nearX) + Math.abs(dy - nearY) <= range && tx >= 0 && tx < COLS && ty >= 0 && ty < ROWS) tiles.push([tx, ty]);
     }
   }
+  G.ui.ctx.globalAlpha = 0.8 + 0.2 * Math.sin(elapsed / 80);
+  _drawDanger(tiles, hot ? "warn_hot" : "warn", Math.floor(elapsed / 80) % 4, hot ? "#ffffff" : "#ffe07a");
   G.ui.ctx.globalAlpha = 1;
 }
 
@@ -419,11 +378,11 @@ function renderChargePreps() {
     if (!m.action || m.action.type !== "charge_warmup") continue;
     const a = m.action;
     const age = now - a.startTime;
-    const pulse = 0.25 + 0.15 * Math.sin(age / 80);
-    G.ui.ctx.globalAlpha = pulse;
-    G.ui.ctx.fillStyle = "#ff4422";
-    for (const [tx, ty] of a.lane) {
-      G.ui.ctx.fillRect(tx * TS + 1*SCALE, ty * TS + 1*SCALE, TS - 2*SCALE, TS - 2*SCALE);
+    G.ui.ctx.globalAlpha = 0.75 + 0.25 * Math.sin(age / 80);
+    if (a.lane.length) {
+      const [ex, ey] = a.lane[a.lane.length - 1], dx = ex - m.displayX, dy = ey - m.displayY;
+      const dir = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 0 : 2) : dy >= 0 ? 1 : 3;
+      _drawDanger(a.lane, "lane", dir * 4 + Math.floor(age / 80) % 4, "#ffc0a0");
     }
     G.ui.ctx.globalAlpha = 1;
   }
@@ -433,13 +392,7 @@ function renderChargeTrails() {
   const now = Date.now();
   for (const t of G.fx.chargeTrails) {
     const age = now - t.startTime;
-    const alpha = Math.max(0, 0.5 - age / 800);
-    G.ui.ctx.globalAlpha = alpha;
-    G.ui.ctx.fillStyle = "#ffcc44";
-    for (const [tx, ty] of t.path) {
-      G.ui.ctx.fillRect(tx * TS + 2*SCALE, ty * TS + 2*SCALE, TS - 4*SCALE, TS - 4*SCALE);
-    }
-    G.ui.ctx.globalAlpha = 1;
+    for (const [tx, ty] of t.path) ART.draw(G.ui.ctx, "trail", Math.min(3, Math.floor(age / 100)), tx * TS, ty * TS, SCALE);
   }
 }
 
@@ -447,9 +400,8 @@ function renderMonsterAttackFlashes() {
   const now = Date.now();
   for (const f of G.fx.monsterAttackFlashes) {
     const age = now - f.startTime;
-    const alpha = Math.max(0, 0.6 - age / 333);
-    G.ui.ctx.globalAlpha = alpha;
-    G.ui.ctx.fillStyle = "#ffffff";
+    const frame = Math.min(3, Math.floor(age / 50));
+    const hit = (x, y) => ART.draw(G.ui.ctx, "impact", frame, x * TS - 4 * SCALE, y * TS - 4 * SCALE, SCALE);
     if (f.range != null) {
       // Area attack flash — render the same footprint-aware diamond as the warning
       const aw = f.width || 1, ah = f.height || 1;
@@ -460,15 +412,14 @@ function renderMonsterAttackFlashes() {
           if (Math.abs(dx - nearX) + Math.abs(dy - nearY) <= f.range) {
             const tx = f.x + dx, ty = f.y + dy;
             if (tx >= 0 && tx < COLS && ty >= 0 && ty < ROWS) {
-              G.ui.ctx.fillRect(tx * TS, ty * TS, TS, TS);
+              hit(tx, ty);
             }
           }
         }
       }
     } else {
-      G.ui.ctx.fillRect(f.x * TS, f.y * TS, TS, TS);
+      hit(f.x, f.y);
     }
-    G.ui.ctx.globalAlpha = 1;
   }
 }
 
@@ -545,6 +496,12 @@ function renderItemPickups() {
   }
 }
 
+function _drawDiedText(ctx) {
+  ctx.font = `54px ${UI_FONT}`;
+  const txt = "You died!";
+  ART.outlined(ctx, txt, CW / 2 - ctx.measureText(txt).width / 2, CH / 2, "#f2505a", "#4a1230", 9);
+}
+
 function renderDeathAnimation() {
   if (!G.player.dyingPlayerSelf) return;
   const elapsed = Date.now() - G.player.dyingPlayerSelf.startTime;
@@ -559,10 +516,7 @@ function renderDeathAnimation() {
     } else {
       G.ui.ctx.fillStyle = "rgba(0,0,0,1)";
       G.ui.ctx.fillRect(0, 0, CW, CH);
-      G.ui.ctx.font = "bold 28px monospace";
-      G.ui.ctx.fillStyle = "#cc3333";
-      const txt = "You died!";
-      G.ui.ctx.fillText(txt, CW / 2 - G.ui.ctx.measureText(txt).width / 2, CH / 2);
+      _drawDiedText(G.ui.ctx);
     }
     return;
   }
@@ -595,18 +549,14 @@ function renderDeathAnimation() {
   if (elapsed > 1600) {
     const textAlpha = Math.min(1, (elapsed - 1600) / 500);
     G.ui.ctx.globalAlpha = textAlpha;
-    G.ui.ctx.font = "bold 28px monospace";
-    G.ui.ctx.fillStyle = "#cc3333";
-    const txt = "You died!";
-    const tw = G.ui.ctx.measureText(txt).width;
-    G.ui.ctx.fillText(txt, CW/2 - tw/2, CH/2);
+    _drawDiedText(G.ui.ctx);
     G.ui.ctx.globalAlpha = 1;
   }
 }
 
 // Respawn button dimensions (canvas coordinates) — shared between render and input
 const RESPAWN_BTN = {
-  w: 160, h: 40,
+  w: 160, h: 42,
   get x() { return CW / 2 - this.w / 2; },
   get y() { return CH / 2 + 80; },
 };
@@ -634,22 +584,18 @@ function renderRevivalWaiting() {
   if (crossfade < 1.0) {
     // "You died!" text fading out
     ctx.globalAlpha = 1.0 - crossfade;
-    ctx.font = "bold 28px monospace";
-    ctx.fillStyle = "#cc3333";
-    const died = "You died!";
-    ctx.fillText(died, CW / 2 - ctx.measureText(died).width / 2, CH / 2);
+    _drawDiedText(ctx);
     ctx.globalAlpha = 1;
   }
 
   // "Waiting for revival..." fades in, then pulses
   const waitAlpha = crossfade < 1.0
     ? crossfade
-    : 0.5 + 0.5 * Math.sin(now / 600);
+    : 0.75 + 0.25 * Math.sin(now / 600);
   ctx.globalAlpha = waitAlpha;
-  ctx.font = "bold 18px monospace";
-  ctx.fillStyle = "#e0d0a0";
+  ctx.font = `30px ${UI_FONT}`;
   const waitTxt = "Waiting for revival...";
-  ctx.fillText(waitTxt, CW / 2 - ctx.measureText(waitTxt).width / 2, CH / 2 - 10);
+  ART.outlined(ctx, waitTxt, CW / 2 - ctx.measureText(waitTxt).width / 2, CH / 2 - 10, "#ffe9b0", "#1c1230", 6);
   ctx.globalAlpha = 1;
 
   // Revival progress bar (when someone is channeling)
@@ -661,32 +607,26 @@ function renderRevivalWaiting() {
     const barX = CW / 2 - barW / 2;
     const barY = CH / 2 + 20;
 
-    ctx.fillStyle = "#333";
+    ctx.fillStyle = "#1c1230";
+    ctx.fillRect(barX - 3, barY - 3, barW + 6, barH + 6);
+    ctx.fillStyle = "#4a3a68";
     ctx.fillRect(barX, barY, barW, barH);
-
-    const fillW = barW * progress;
-    const grad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
-    grad.addColorStop(0, "#ffcc00");
-    grad.addColorStop(1, "#ffe066");
-    ctx.fillStyle = grad;
+    const fillW = Math.round(barW * progress / SCALE) * SCALE;
+    ctx.fillStyle = "#e6a83a";
     ctx.fillRect(barX, barY, fillW, barH);
+    ctx.fillStyle = "#ffe38a";
+    ctx.fillRect(barX, barY, fillW, 6);
 
-    ctx.strokeStyle = "#888";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(barX, barY, barW, barH);
-
-    ctx.font = "14px monospace";
-    ctx.fillStyle = "#ccc";
+    ctx.font = `22px ${UI_FONT}`;
     const revTxt = `Being revived by ${rp.reviverName}...`;
-    ctx.fillText(revTxt, CW / 2 - ctx.measureText(revTxt).width / 2, barY + barH + 20);
+    ART.outlined(ctx, revTxt, CW / 2 - ctx.measureText(revTxt).width / 2, barY + barH + 24, "#ffffff", "#1c1230", 5);
   }
 
   // "Watching: PlayerName" label when spectating another room
   if (G.player.spectateData) {
-    ctx.font = "12px monospace";
-    ctx.fillStyle = "rgba(200, 200, 200, 0.7)";
+    ctx.font = `20px ${UI_FONT}`;
     const watchTxt = `Watching: ${G.player.spectateData.target_name}`;
-    ctx.fillText(watchTxt, CW / 2 - ctx.measureText(watchTxt).width / 2, CH / 2 - 35);
+    ART.outlined(ctx, watchTxt, CW / 2 - ctx.measureText(watchTxt).width / 2, CH / 2 - 44, "#e4dcf0", "#1c1230", 5);
   }
 
   // Respawn button — fade in with the waiting text
@@ -694,32 +634,12 @@ function renderRevivalWaiting() {
   ctx.globalAlpha = btnAlpha;
   const btn = RESPAWN_BTN;
   const hover = G.player._respawnBtnHover;
-  ctx.fillStyle = hover ? "#554433" : "#3a2a1a";
-  ctx.strokeStyle = "#aa8855";
-  ctx.lineWidth = 2;
-  _roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 6);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.font = "bold 16px monospace";
-  ctx.fillStyle = hover ? "#ffe0a0" : "#ccaa77";
+  ART.nine(ctx, "panel", btn.x, btn.y, btn.w, btn.h, 5, 2);
+  ctx.font = `26px ${UI_FONT}`;
+  ctx.fillStyle = hover ? "#fff3c4" : "#e6b04a";
   const btnTxt = "Respawn";
-  ctx.fillText(btnTxt, CW / 2 - ctx.measureText(btnTxt).width / 2, btn.y + 26);
+  ctx.fillText(btnTxt, CW / 2 - ctx.measureText(btnTxt).width / 2, btn.y + 28);
   ctx.globalAlpha = 1;
-}
-
-function _roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
 }
 
 let SPIRIT_JAR_ANIM_DURATION = 2500; // ms — spirit jar revival overlay
@@ -753,28 +673,15 @@ function renderSpiritJarRevive() {
   // Jar sprite — fades in and rises
   const jarAlpha = t < 0.1 ? t / 0.1 : (t > 0.7 ? 1.0 - (t - 0.7) / 0.3 : 1.0);
   const riseY = (1.0 - t) * 20 * SCALE;
-  const jarX = CW / 2 - 4 * SCALE;
   const jarY = CH / 2 - 5 * SCALE + riseY;
 
   // Ghostly glow behind jar
   if (jarAlpha > 0) {
     const glowT = elapsed / 1000;
-    const glowR = (30 + 10 * Math.sin(glowT * 4)) * SCALE;
-    ctx.globalAlpha = jarAlpha * 0.4;
-    const grad = ctx.createRadialGradient(
-      CW / 2, jarY + 5 * SCALE, 0,
-      CW / 2, jarY + 5 * SCALE, glowR
-    );
-    grad.addColorStop(0, "rgba(102, 255, 170, 0.6)");
-    grad.addColorStop(0.5, "rgba(102, 255, 170, 0.2)");
-    grad.addColorStop(1, "rgba(102, 255, 170, 0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(CW / 2 - glowR, jarY + 5 * SCALE - glowR, glowR * 2, glowR * 2);
-    ctx.globalAlpha = 1;
-
-    // Draw jar sprite
+    const glowR = (46 + 8 * Math.sin(glowT * 4)) * SCALE;
+    drawGlow(ctx, CW / 2, jarY + 8 * SCALE, Math.round(glowR / SCALE / 4) * 4 * SCALE, "102,255,170", jarAlpha * 0.45);
     ctx.globalAlpha = jarAlpha;
-    drawItemSpiritJar(ctx, jarX, jarY, SCALE);
+    ART.draw(ctx, "jar_big", Math.floor(glowT * 5) % 4, CW / 2 - 20 * SCALE, jarY - 16 * SCALE, SCALE);
     ctx.globalAlpha = 1;
   }
 
@@ -787,7 +694,7 @@ function renderSpiritJarRevive() {
       const seed = i * 137.5;
       const px = CW / 2 + Math.sin(seed + elapsed / 300) * 15 * SCALE;
       const py = jarY - (elapsed / 8 + seed * 2) % (40 * SCALE);
-      const size = (1 + Math.sin(seed)) * SCALE;
+      const size = (1 + (i % 2)) * SCALE;
       ctx.fillStyle = i % 2 === 0 ? "#aaffcc" : "#66ffaa";
       ctx.fillRect(px, py, size, size);
     }
@@ -798,11 +705,9 @@ function renderSpiritJarRevive() {
   const textAlpha = t < 0.25 ? 0 : (t < 0.4 ? (t - 0.25) / 0.15 : (t > 0.75 ? 1.0 - (t - 0.75) / 0.25 : 1.0));
   if (textAlpha > 0) {
     ctx.globalAlpha = textAlpha;
-    ctx.font = "bold 24px monospace";
-    ctx.fillStyle = "#aaffcc";
+    ctx.font = `42px ${UI_FONT}`;
     const txt = "Spirit Jar!";
-    const tw = ctx.measureText(txt).width;
-    ctx.fillText(txt, CW / 2 - tw / 2, CH / 2 + 50 * SCALE);
+    ART.outlined(ctx, txt, CW / 2 - ctx.measureText(txt).width / 2, CH / 2 + 50 * SCALE, "#b8ffd8", "#12443c", 7);
     ctx.globalAlpha = 1;
   }
 }
@@ -818,10 +723,8 @@ function renderTombstones() {
     drawTombstone(ctx, px, py, SCALE);
 
     // Player name label below
-    ctx.font = "bold 10px monospace";
-    ctx.fillStyle = "#999";
-    const tw = ctx.measureText(name).width;
-    ctx.fillText(name, px + TS / 2 - tw / 2, py + TS + 12);
+    ctx.font = `18px ${UI_FONT}`;
+    ART.outlined(ctx, name, px + TS / 2 - ctx.measureText(name).width / 2, py + TS + 14, "#cfc6dc", "#1c1230", 4);
 
     // Revival progress ring (for the reviver looking at it)
     if (G.room.activeRevival && G.room.activeRevival.targetName === name) {
@@ -829,21 +732,18 @@ function renderTombstones() {
       const progress = Math.min((now - ar.startTime) / ar.duration, 1.0);
       const cx = px + TS / 2;
       const cy = py + TS / 2;
-      const radius = TS * 0.6;
+      const radius = TS * 0.75;
 
-      // Background ring
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(100, 80, 40, 0.4)";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // Progress arc
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
-      ctx.strokeStyle = "#ffcc00";
-      ctx.lineWidth = 3;
-      ctx.stroke();
+      // Ring of pixel pips, lit clockwise from the top
+      const PIPS = 20;
+      for (let i = 0; i < PIPS; i++) {
+        const a = -Math.PI / 2 + i / PIPS * Math.PI * 2;
+        const x = Math.round((cx + Math.cos(a) * radius) / SCALE) * SCALE, y = Math.round((cy + Math.sin(a) * radius) / SCALE) * SCALE;
+        ctx.fillStyle = "#1c1230";
+        ctx.fillRect(x - 6, y - 6, 12, 12);
+        ctx.fillStyle = i < progress * PIPS ? "#ffd76a" : "#5a4a6e";
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+      }
     }
   }
 }
@@ -855,13 +755,7 @@ function renderReviverGlow() {
   const pulse = 0.3 + 0.15 * Math.sin(now * 4);
   const cx = G.player.displayX * TS + TS / 2;
   const cy = G.player.displayY * TS + TS / 2;
-  const radius = TS * 0.8;
-  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-  grad.addColorStop(0, `rgba(255, 200, 50, ${pulse})`);
-  grad.addColorStop(0.6, `rgba(255, 180, 30, ${pulse * 0.3})`);
-  grad.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+  drawGlow(ctx, cx, cy, TS * 0.95, "255,206,84", pulse);
 }
 
 function startAttack(name, direction) {
@@ -920,89 +814,181 @@ function renderPlayers() {
       ? Math.max(0, 1 - Math.min((performance.now() - m.action.startTime) / m.action.effectiveDuration, 1.0))
       : undefined;
     const cpPrep = (m.action && m.action.type === "charge_warmup") ? m.action.startTime : null;
-    all.push({ x: m.displayX, y: m.displayY, isMonster: true, kind: m.kind, hitFlash: m.hitFlash, teleportAlpha: tpAlpha, chargePrep: cpPrep, width: m.width || 1, height: m.height || 1, walkHop: m.walkHop, spawnTime: m.spawnTime });
+    // Side-view monsters face the way they last moved
+    if (m._lastX !== undefined && Math.abs(m.displayX - m._lastX) > 0.002) m._facesLeft = m.displayX < m._lastX;
+    m._lastX = m.displayX;
+    all.push({
+      x: m.displayX, y: m.displayY, isMonster: true, kind: m.kind, hitFlash: m.hitFlash,
+      teleportAlpha: tpAlpha, chargePrep: cpPrep, width: m.width || 1, height: m.height || 1,
+      walkHop: m.walkHop, walkT: m.walkT, spawnTime: m.spawnTime, flip: m._facesLeft, phase: (m.id ? SCENE.hash(String(m.id).length, String(m.id).charCodeAt(String(m.id).length - 1), 1) : 0) * 8,
+    });
   }
-
-  all.sort((a, b) => a.y - b.y);
-
   for (const dm of G.room.dyingMonsters) {
-    const dx = dm.x * TS, dy = dm.y * TS;
-    const dmScale = SCALE * Math.max(dm.width || 1, dm.height || 1);
-    drawMonsterDeath(G.ui.ctx, dx, dy, dm.kind, dm.frame, dmScale);
+    all.push({ x: dm.x, y: dm.y, isDyingMonster: true, kind: dm.kind, frame: dm.frame, width: dm.width || 1, height: dm.height || 1, flip: dm.flip, onFloor: true });
   }
-
-  for (const p of all) {
-    const px = p.x * TS;
-    const py = p.y * TS;
-    if (p.isMonster) {
-      const mw = p.width || 1;
-      const mh = p.height || 1;
-      const mScale = SCALE * Math.max(mw, mh);
-      let shakeX = 0;
-      if (p.chargePrep) {
-        shakeX = Math.round(Math.sin(Date.now() / 30) * 2) * SCALE;
-      }
-      if (p.teleportAlpha !== undefined && p.teleportAlpha < 1) {
-        G.ui.ctx.globalAlpha = Math.max(0, p.teleportAlpha);
-      }
-      // Spawn pop scale effect
-      const popScale = getSpawnPopScale(p.spawnTime);
-      if (popScale !== 1) {
-        const centerX = px + mw * TS / 2;
-        const centerY = py + mh * TS / 2;
-        G.ui.ctx.save();
-        G.ui.ctx.translate(centerX, centerY);
-        G.ui.ctx.scale(popScale, popScale);
-        G.ui.ctx.translate(-centerX, -centerY);
-      }
-      const hopFrame = p.walkHop !== undefined ? p.walkHop : G.room.monsterHopFrame;
-      drawMonsterSprite(G.ui.ctx, px + shakeX, py, p.kind, hopFrame, mScale);
-      if (popScale !== 1) G.ui.ctx.restore();
-      G.ui.ctx.globalAlpha = 1;
-      if (p.hitFlash && Date.now() < p.hitFlash) {
-        G.ui.ctx.globalAlpha = 0.5;
-        G.ui.ctx.fillStyle = "#ffffff";
-        G.ui.ctx.fillRect(px, py, TS * mw, TS * mh);
-        G.ui.ctx.globalAlpha = 1;
-      }
-      continue;
-    } else if (p.isGuard) {
-      drawNPC(G.ui.ctx, px, py, p.sprite, SCALE);
-    } else if ((p.name === G.player.myName && G.player.itemPickupActive) || G.player.itemPickupEffects[p.name]) {
-      drawPlayerHoldItem(G.ui.ctx, px, py, p.color_index, SCALE);
-    } else if (G.room.attackingPlayers[p.name]) {
-      const atk = G.room.attackingPlayers[p.name];
-      drawPlayerAttack(G.ui.ctx, px, py, atk.direction, p.color_index, atk.frame, SCALE);
-      drawSwordAttack(G.ui.ctx, px, py, atk.direction, atk.frame, SCALE);
-    } else if (G.room.dancingPlayers[p.name]) {
-      drawPlayerDance(G.ui.ctx, px, py, p.color_index, G.room.dancingPlayers[p.name].frame, SCALE);
-    } else {
-      const moving = (p.name === G.player.myName) ? G.player.isMoving : (G.room.otherPlayers[p.name]?.moving || false);
-      drawPlayer(G.ui.ctx, px, py, p.direction, p.color_index, moving ? G.player.animFrame : 0, SCALE);
-    }
-
-    if (p.hurtFlash) {
-      G.ui.ctx.globalAlpha = 0.4;
-      G.ui.ctx.fillStyle = "#ff0000";
-      G.ui.ctx.fillRect(px + 3*SCALE, py, 10*SCALE, 15*SCALE);
-      G.ui.ctx.globalAlpha = 1;
-    }
-
-    G.ui.ctx.font = "bold 11px monospace";
-    const tw = G.ui.ctx.measureText(p.name).width;
-    const labelX = px + TS / 2 - tw / 2;
-    const labelY = py - 6;
-    G.ui.ctx.fillStyle = "rgba(0,0,0,0.6)";
-    G.ui.ctx.fillRect(labelX - 3, labelY - 10, tw + 6, 14);
-    G.ui.ctx.fillStyle = "#fff";
-    G.ui.ctx.fillText(p.name, labelX, labelY);
-  }
-
   for (const [name, dp] of Object.entries(G.room.dyingOtherPlayers)) {
-    const dpx = dp.x * TS;
-    const dpy = dp.y * TS;
-    drawPlayerFallOver(G.ui.ctx, dpx, dpy, dp.color_index, dp.frame, SCALE);
+    all.push({ name, x: dp.x, y: dp.y, isDyingPlayer: true, color_index: dp.color_index, frame: dp.frame, onFloor: true });
   }
+
+  // Interleave with the scenery so people walk behind trees and in front of walls
+  const ctx = G.ui.ctx, now = performance.now(), scene = currentScene();
+  const layers = scene ? SCENE.layers(scene) : [];
+  for (const p of all) p.base = (p.y + (p.height || 1)) * TILE - (p.onFloor ? 6 : 1);
+  all.sort((a, b) => a.base - b.base);
+  let li = 0;
+  for (const p of all) {
+    while (li < layers.length && layers[li].base <= p.base) SCENE.drawLayer(ctx, layers[li++], SCALE, now);
+    _drawActor(ctx, p, now);
+  }
+  while (li < layers.length) SCENE.drawLayer(ctx, layers[li++], SCALE, now);
+
+  // Anyone hidden behind a tall object shows through it, so nothing can ambush you unseen
+  if (scene) {
+    for (const p of all) {
+      if (p.onFloor || !_isBehindTall(scene.tm, p)) continue;
+      ctx.globalAlpha = 0.45;
+      _drawActor(ctx, p, now, true);
+      ctx.globalAlpha = 1;
+    }
+  }
+  // Name tags stay legible at dusk and by torchlight, but darkness hides them (see renderDarkness)
+  // A raised item or an upward swing would be hidden behind the tag
+  G.ui.nameTags = all.filter(p => p.name && !p.isDyingPlayer && !_isHoldingItem(p.name) && !(G.room.attackingPlayers[p.name] && G.room.attackingPlayers[p.name].direction === "up"));
+  if (G.room.dark) renderNameTags();
+}
+
+function _isHoldingItem(name) {
+  return (name === G.player.myName && G.player.itemPickupActive) || G.player.itemPickupEffects[name];
+}
+
+function renderNameTags() {
+  for (const p of G.ui.nameTags || []) _drawNameTag(G.ui.ctx, p);
+  G.ui.nameTags = [];
+}
+
+function _isBehindTall(tm, p) {
+  const row = Math.floor(p.y + (p.height || 1) - 0.01) + 1;
+  if (row >= ROWS) return false;
+  for (let c = Math.floor(p.x + 0.1); c <= Math.floor(p.x + (p.width || 1) - 0.1); c++) {
+    if (tm[row] && SCENE.TALL.has(tm[row][c])) return true;
+  }
+  return false;
+}
+
+function _inWater(p) {
+  // Lantern carriers walk on the layout their light uncovers
+  const lit = G.room.revealTilemap && (p.name === G.player.myName ? G.player.playerFlags.has("has_lantern") : G.room.lanternHolders.has(p.name));
+  const tm = lit ? G.room.revealTilemap : G.room.currentRoom.tilemap, r = Math.floor(p.y + (p.height || 1) - 0.25), c = Math.floor(p.x + (p.width || 1) / 2);
+  const t = tm[r] && tm[r][c];
+  return t === "SH" || t === "WA";
+}
+
+function _drawActor(ctx, p, now, ghost) {
+  const px = p.x * TS, py = p.y * TS, mw = p.width || 1, mh = p.height || 1;
+  if (p.isDyingMonster) {
+    drawMonsterDeath(ctx, px, py, p.kind, p.frame, SCALE * Math.max(mw, mh), p.flip);
+    return;
+  }
+  if (p.isDyingPlayer) {
+    drawPlayerFallOver(ctx, px, py, p.color_index, p.frame, SCALE);
+    return;
+  }
+
+  const art = p.isMonster && ART_ATLAS["mon_" + p.kind];
+  const floats = (art && art.fly) || (p.isGuard && (p.sprite === "ghost" || p.sprite === "ghost_knight"));
+  const wading = !floats && !(p.isGuard && p.sprite === "amara") && _inWater(p);
+  const footX = px + mw * TS / 2, footY = py + mh * TS;
+  const baseAlpha = ctx.globalAlpha;
+  const vanish = p.teleportAlpha !== undefined ? Math.max(0, p.teleportAlpha) : 1;
+  ctx.globalAlpha = baseAlpha * vanish;
+
+  if (!ghost && !(p.isGuard && p.sprite === "amara")) {
+    if (wading && mw > 1) ART.draw(ctx, "ripple_big", Math.floor(now / 260) % 2, footX - 30 * SCALE, footY - 13 * SCALE, SCALE);
+    else if (wading) ART.draw(ctx, "ripple", Math.floor(now / 260) % 2, footX - 12 * SCALE, footY - 9 * SCALE, SCALE);
+    else drawGroundShadow(ctx, footX, footY - (mw > 1 ? 8 : 5) * SCALE, mw > 1 ? 3 : 1, SCALE);
+  }
+  if (wading) {   // water hides the feet
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(px - TS, py - TS * 2, mw * TS + 2 * TS, footY - 4 * SCALE - (py - TS * 2));
+    ctx.clip();
+  }
+
+  if (p.isMonster) {
+    const shakeX = p.chargePrep ? Math.round(Math.sin(Date.now() / 30) * 2) * SCALE : 0;
+    const popScale = getSpawnPopScale(p.spawnTime);
+    if (popScale !== 1) {
+      ctx.save();
+      ctx.translate(footX, footY);
+      ctx.scale(popScale, popScale);
+      ctx.translate(-footX, -footY);
+    }
+    const hopFrame = p.walkHop !== undefined ? p.walkHop : G.room.monsterHopFrame;
+    const hop = art && art.loop && p.walkT !== undefined ? Math.round(Math.sin(p.walkT * Math.PI) * 4) * SCALE : 0;
+    drawMonsterSprite(ctx, px + shakeX, py - hop, p.kind, hopFrame, SCALE * Math.max(mw, mh),
+      { flip: p.flip, phase: p.phase, walkT: p.walkT, flash: p.hitFlash && Date.now() < p.hitFlash });
+    if (popScale !== 1) ctx.restore();
+  } else if (p.isGuard) {
+    drawNPC(ctx, px, py, p.sprite, SCALE);
+  } else {
+    const draw = c => _drawPlayerPose(c, p, px, py);
+    draw(ctx);
+    if (p.hurtFlash) _tintPass(ctx, px, py, "#ff3040", 0.55, draw);
+  }
+
+  if (wading) ctx.restore();
+  ctx.globalAlpha = baseAlpha;
+}
+
+function _drawPlayerPose(ctx, p, px, py) {
+  const atk = G.room.attackingPlayers[p.name], dance = G.room.dancingPlayers[p.name];
+  if (_isHoldingItem(p.name)) {
+    drawGlow(ctx, px + 8 * SCALE, py - 18 * SCALE, 17 * SCALE, "255,214,92", 0.65);   // light from the raised item, behind the player
+    drawPlayerHoldItem(ctx, px, py, p.color_index, SCALE);
+  } else if (atk) {
+    drawPlayerAttack(ctx, px, py, atk.direction, p.color_index, atk.frame, SCALE);
+    drawSwordAttack(ctx, px, py, atk.direction, atk.frame, SCALE);
+  } else if (dance) {
+    drawPlayerDance(ctx, px, py, p.color_index, dance.frame, SCALE);
+  } else {
+    const moving = (p.name === G.player.myName) ? G.player.isMoving : (G.room.otherPlayers[p.name]?.moving || false);
+    drawPlayer(ctx, px, py, p.direction, p.color_index, moving ? G.player.animFrame : 0, SCALE);
+  }
+}
+
+// Recolour whatever `draw` paints around a tile, keeping its silhouette
+let _tintCanvas = null;
+function _tintPass(ctx, px, py, color, alpha, draw) {
+  const size = TS * 3;
+  if (!_tintCanvas) _tintCanvas = ART.makeCanvas(size, size);
+  const g = _tintCanvas.getContext("2d");
+  g.globalCompositeOperation = "source-over";
+  g.clearRect(0, 0, size, size);
+  g.save();
+  g.translate(TS - Math.round(px), TS - Math.round(py));
+  draw(g);
+  g.restore();
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = color;
+  g.fillRect(0, 0, size, size);
+  const prev = ctx.globalAlpha;
+  ctx.globalAlpha = prev * alpha;
+  ctx.drawImage(_tintCanvas, Math.round(px) - TS, Math.round(py) - TS);
+  ctx.globalAlpha = prev;
+}
+
+const TALL_HATS = { witch: 5, guard: 2, farmer: 2, merchant: 2, fisher: 2 };
+function _drawNameTag(ctx, p) {
+  const mob = G.ui.isMobile;
+  ctx.font = `${mob ? 24 : 18}px ${UI_FONT}`;
+  const y = (p.isGuard && p.sprite === "amara") ? 0 : -9 - ((p.isGuard && TALL_HATS[p.sprite]) || 0);
+  const labelX = Math.round(p.x * TS + TS / 2 - ctx.measureText(p.name).width / 2);
+  ART.outlined(ctx, p.name, labelX, Math.round(p.y * TS + y * SCALE), p.isGuard ? "#ffe9a8" : "#ffffff", "#1c1230", mob ? 5 : 4);
+}
+
+// Where speech and thought bubbles point: just above the name tag (screen px)
+function _headTop(y, sprite) {
+  return y * TS - (9 + (TALL_HATS[sprite] || 0)) * SCALE - (G.ui.isMobile ? 20 : 15);
 }
 
 function renderSpeechBubbles() {
@@ -1013,16 +999,16 @@ function renderSpeechBubbles() {
     let px, py;
     if (bubble.from === G.player.myName) {
       px = tileCenterX(G.player.displayX);
-      py = G.player.displayY * TS - 16;
+      py = _headTop(G.player.displayY);
     } else if (G.room.otherPlayers[bubble.from]) {
       const p = G.room.otherPlayers[bubble.from];
       px = tileCenterX(p.displayX);
-      py = p.displayY * TS - 16;
+      py = _headTop(p.displayY);
     } else {
       const guard = G.room.guards.find(g => g.name === bubble.from);
       if (guard) {
         px = tileCenterX(guard.x);
-        py = guard.y * TS - 16;
+        py = _headTop(guard.y, guard.sprite || "guard");
       } else {
         continue;
       }
@@ -1033,9 +1019,8 @@ function renderSpeechBubbles() {
     G.ui.ctx.globalAlpha = alpha;
 
     const mob = G.ui.isMobile;
-    const fontPx = mob ? 17 : 11;
-    G.ui.ctx.font = fontPx + "px monospace";
-    const maxWidth = mob ? 280 : 200;
+    G.ui.ctx.font = `${mob ? 26 : 20}px ${UI_FONT}`;
+    const maxWidth = mob ? 300 : 230;
     const maxLines = 3;
     const words = bubble.text.split(" ");
     const lines = [];
@@ -1063,41 +1048,31 @@ function renderSpeechBubbles() {
       }
     }
 
-    const lineHeight = mob ? 21 : 14;
-    const pad = mob ? 9 : 6;
-    const radius = mob ? 9 : 6;
-    const tailHalf = mob ? 8 : 5;
-    const tailDrop = mob ? 9 : 6;
+    const lineHeight = mob ? 23 : 18;
+    const pad = mob ? 14 : 12;
     const bw = Math.min(maxWidth, Math.max(...lines.map(l => G.ui.ctx.measureText(l).width))) + pad * 2;
-    const bh = lines.length * lineHeight + pad * 2;
-    const bx = px - bw / 2;
-    const by = py - bh - 8;
+    const bh = lines.length * lineHeight + pad + 8;
+    const { x: bx, y: by } = _drawBubble(px, py, bw, bh);
 
-    G.ui.ctx.fillStyle = "rgba(255,255,255,0.95)";
-    G.ui.ctx.beginPath();
-    roundRect(G.ui.ctx, bx, by, bw, bh, radius);
-    G.ui.ctx.fill();
-
-    G.ui.ctx.beginPath();
-    G.ui.ctx.moveTo(px - tailHalf, by + bh);
-    G.ui.ctx.lineTo(px, by + bh + tailDrop);
-    G.ui.ctx.lineTo(px + tailHalf, by + bh);
-    G.ui.ctx.fill();
-
-    G.ui.ctx.strokeStyle = "rgba(0,0,0,0.2)";
-    G.ui.ctx.lineWidth = 1;
-    G.ui.ctx.beginPath();
-    roundRect(G.ui.ctx, bx, by, bw, bh, radius);
-    G.ui.ctx.stroke();
-
-    G.ui.ctx.fillStyle = "#111";
-    const textBaseline = mob ? 15 : 10;
+    G.ui.ctx.fillStyle = "#2b1a33";
+    const textBaseline = mob ? 18 : 14;
     for (let i = 0; i < lines.length; i++) {
-      G.ui.ctx.fillText(lines[i], bx + pad, by + pad + textBaseline + i * lineHeight);
+      G.ui.ctx.fillText(lines[i], bx + pad, by + pad / 2 + textBaseline + i * lineHeight);
     }
 
     G.ui.ctx.globalAlpha = 1;
   }
+}
+
+// Pixel speech bubble whose tail points at (px, py). Kept inside the canvas.
+function _drawBubble(px, py, bw, bh, S = SCALE) {
+  const ctx = G.ui.ctx;
+  bw = Math.round(bw); bh = Math.round(bh);
+  const x = Math.round(Math.max(4, Math.min(CW - bw - 4, px - bw / 2)));
+  const y = Math.round(Math.max(4, py - bh - 4 * S));
+  ART.nine(ctx, "bubble", x, y, bw, bh, 3, S);
+  ART.draw(ctx, "bubble_tail", 0, Math.max(x + 3 * S, Math.min(x + bw - 10 * S, px - 3.5 * S)), y + bh - 3 * S, S);   // the tail opens out of the lower border
+  return { x, y };
 }
 
 function renderNpcListening() {
@@ -1114,51 +1089,12 @@ function renderNpcListening() {
     if (G.room.speechBubbles.some(b => b.from === guard.name)) continue;
     if (G.room.npcThinking[guard.name]) continue;
 
-    const px = tileCenterX(guard.x);
-    const py = guard.y * TS - 16;
-
-    const mob = G.ui.isMobile;
-    const iw = mob ? 22 : 14, ih = mob ? 17 : 11;
-    const ix = px - iw / 2;
-    const iy = py - ih - 10 + bob;
-    const radius = mob ? 5 : 3;
-    const tailHalf = mob ? 3 : 2;
-    const tailDrop = mob ? 5 : 3;
-    const dotR = mob ? 2.25 : 1.5;
-    const dotSpacing = mob ? 6 : 4;
-
-    G.ui.ctx.globalAlpha = alpha;
-
-    // Bubble body
-    G.ui.ctx.fillStyle = "rgba(255,255,255,0.95)";
-    G.ui.ctx.beginPath();
-    roundRect(G.ui.ctx, ix, iy, iw, ih, radius);
-    G.ui.ctx.fill();
-
-    // Tail
-    G.ui.ctx.beginPath();
-    G.ui.ctx.moveTo(px - tailHalf, iy + ih);
-    G.ui.ctx.lineTo(px, iy + ih + tailDrop);
-    G.ui.ctx.lineTo(px + tailHalf, iy + ih);
-    G.ui.ctx.fill();
-
-    // Border
-    G.ui.ctx.strokeStyle = "rgba(0,0,0,0.25)";
-    G.ui.ctx.lineWidth = 1;
-    G.ui.ctx.beginPath();
-    roundRect(G.ui.ctx, ix, iy, iw, ih, radius);
-    G.ui.ctx.stroke();
-
-    // Three dots
-    G.ui.ctx.fillStyle = "rgba(100,100,100,0.8)";
-    const dotY = iy + ih / 2;
-    for (let d = -1; d <= 1; d++) {
-      G.ui.ctx.beginPath();
-      G.ui.ctx.arc(px + d * dotSpacing, dotY, dotR, 0, Math.PI * 2);
-      G.ui.ctx.fill();
-    }
-
-    G.ui.ctx.globalAlpha = 1;
+    const mob = G.ui.isMobile, S = mob ? 3 : 2, ctx = G.ui.ctx;
+    ctx.globalAlpha = Math.min(1, alpha + 0.2);
+    const { x, y } = _drawBubble(tileCenterX(guard.x), _headTop(guard.y, guard.sprite || "guard") + Math.round(bob), 15 * S, 11 * S, S);
+    ctx.fillStyle = "#7a6a8a";
+    for (let d = 0; d < 3; d++) ctx.fillRect(x + (3 + d * 3.5) * S, y + 4 * S, 2 * S, 2 * S);
+    ctx.globalAlpha = 1;
   }
 }
 
@@ -1173,95 +1109,42 @@ function renderNpcThinking() {
     const guard = G.room.guards.find(g => g.name === name);
     if (!guard) continue;
 
-    const px = tileCenterX(guard.x);
-    const py = guard.y * TS - 16;
-
-    // Animate dots: cycle through ".", "..", "..." every 500ms
-    const dotCount = (Math.floor((now - startTime) / 500) % 3) + 1;
-    const text = ".".repeat(dotCount);
-
-    const mob = G.ui.isMobile;
-    const fontPx = mob ? 20 : 13;
-    G.ui.ctx.font = "bold " + fontPx + "px monospace";
-    const pad = mob ? 9 : 6;
-    const radius = mob ? 9 : 6;
-    const tailHalf = mob ? 8 : 5;
-    const tailDrop = mob ? 9 : 6;
-    const bw = G.ui.ctx.measureText("...").width + pad * 2;
-    const bh = (mob ? 21 : 14) + pad * 2;
-    const bx = px - bw / 2;
-    const by = py - bh - 8;
-
-    // Bubble background
-    G.ui.ctx.fillStyle = "rgba(255,255,255,0.9)";
-    G.ui.ctx.beginPath();
-    roundRect(G.ui.ctx, bx, by, bw, bh, radius);
-    G.ui.ctx.fill();
-
-    // Tail
-    G.ui.ctx.beginPath();
-    G.ui.ctx.moveTo(px - tailHalf, by + bh);
-    G.ui.ctx.lineTo(px, by + bh + tailDrop);
-    G.ui.ctx.lineTo(px + tailHalf, by + bh);
-    G.ui.ctx.fill();
-
-    // Border
-    G.ui.ctx.strokeStyle = "rgba(0,0,0,0.2)";
-    G.ui.ctx.lineWidth = 1;
-    G.ui.ctx.beginPath();
-    roundRect(G.ui.ctx, bx, by, bw, bh, radius);
-    G.ui.ctx.stroke();
-
-    // Dots
-    G.ui.ctx.fillStyle = "#666";
-    G.ui.ctx.fillText(text, bx + pad, by + pad + (mob ? 17 : 11));
+    // Dots hop one after the other
+    const S = SCALE, ctx = G.ui.ctx, step = Math.floor((now - startTime) / 180) % 6;
+    const { x, y } = _drawBubble(tileCenterX(guard.x), _headTop(guard.y, guard.sprite || "guard"), 18 * S, 13 * S, S);
+    ctx.fillStyle = "#5a4a6e";
+    for (let d = 0; d < 3; d++) ctx.fillRect(x + (4 + d * 4) * S, y + (step === d ? 4 : 6) * S, 2 * S, 2 * S);
   }
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
 }
 
 function renderUI() {
   if (!G.room.currentRoom) return;
 
-  G.ui.ctx.font = "bold 13px monospace";
-  const name = G.room.currentRoom.name;
-  const tw = G.ui.ctx.measureText(name).width;
-  G.ui.ctx.fillStyle = "rgba(0,0,0,0.6)";
-  G.ui.ctx.fillRect(8, 8, tw + 16, 22);
-  G.ui.ctx.fillStyle = "#e6b422";
-  G.ui.ctx.fillText(name, 16, 24);
-
-  const version = "v0.6";
-  G.ui.ctx.font = "10px monospace";
-  const vw = G.ui.ctx.measureText(version).width;
-  G.ui.ctx.fillStyle = "rgba(255,255,255,0.3)";
-  G.ui.ctx.fillText(version, CW - vw - 10, 20);
+  const ctx = G.ui.ctx, mob = G.ui.isMobile;
+  ctx.font = `${mob ? 28 : 22}px ${UI_FONT}`;
+  const name = G.room.currentRoom.name, h = mob ? 34 : 28;
+  _drawTag(8, 8, ctx.measureText(name).width + 22, h);
+  ctx.fillStyle = "#ffd76a";
+  ctx.fillText(name, 19, 8 + h - (mob ? 10 : 8));
 
   const now = Date.now();
   G.ui.infoMessages = G.ui.infoMessages.filter(m => now < m.expires);
-  G.ui.ctx.font = "12px monospace";
+  ctx.font = `${mob ? 26 : 20}px ${UI_FONT}`;
+  const lh = mob ? 34 : 28;
   for (let i = 0; i < G.ui.infoMessages.length; i++) {
-    const msg = G.ui.infoMessages[i];
-    const alpha = Math.min(1, (msg.expires - now) / 1000);
-    G.ui.ctx.globalAlpha = alpha;
-    G.ui.ctx.fillStyle = "rgba(0,0,0,0.7)";
-    const mw = G.ui.ctx.measureText(msg.text).width;
-    G.ui.ctx.fillRect(CW/2 - mw/2 - 8, CH - 60 - i*20, mw + 16, 18);
-    G.ui.ctx.fillStyle = "#79c0ff";
-    G.ui.ctx.fillText(msg.text, CW/2 - mw/2, CH - 47 - i*20);
-    G.ui.ctx.globalAlpha = 1;
+    const msg = G.ui.infoMessages[i], mw = ctx.measureText(msg.text).width;
+    ctx.globalAlpha = Math.max(0, Math.min(1, (msg.expires - now) / 1000));
+    // Lower left, clear of the south doorway (phones have the joystick there)
+    const y = mob ? CH - 62 - i * lh : CH - 38 - i * lh, x = mob ? CW / 2 - mw / 2 : 20;
+    _drawTag(x - 12, y, mw + 24, lh - 2);
+    ctx.fillStyle = "#bfe4ff";
+    ctx.fillText(msg.text, x, y + lh - (mob ? 12 : 10));
+    ctx.globalAlpha = 1;
   }
+}
 
+function _drawTag(x, y, w, h) {
+  ART.nine(G.ui.ctx, "tag", x, y, w, h, 2, SCALE);
 }
 
 function renderDrawMode() {
@@ -1297,12 +1180,11 @@ function renderDrawMode() {
   }
 
   // DRAW MODE indicator + bound tiles
-  ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
-  ctx.fillRect(CW - 130, 2, 128, 22);
-  ctx.font = "bold 14px monospace";
-  ctx.fillStyle = "#ff0";
+  ctx.font = `20px ${UI_FONT}`;
+  _drawTag(CW - 116, 40, 108, 26);
+  ctx.fillStyle = "#ffe25a";
   ctx.textAlign = "right";
-  ctx.fillText("DRAW MODE", CW - 8, 18);
+  ctx.fillText("DRAW MODE", CW - 20, 58);
   ctx.textAlign = "left";
 }
 
@@ -1442,78 +1324,44 @@ function renderServerDebug() {
 }
 
 function renderHeartsHUD() {
-  const heartScale = SCALE * 0.45;
-  const heartW = 12 * heartScale + 2;
-  const heartH = 11 * heartScale + 2;
+  const S = 2, heartW = 12 * S, heartH = 11 * S;
   const totalHearts = Math.ceil(G.player.myMaxHp / 2);
   const maxPerRow = 10;
-  const rows = Math.ceil(totalHearts / maxPerRow);
+  // Last heart throbs when you're nearly out
+  if (totalHearts > 0) _drawTag(CW - Math.min(maxPerRow, totalHearts) * heartW - 18, 4, Math.min(maxPerRow, totalHearts) * heartW + 12, Math.ceil(totalHearts / maxPerRow) * heartH + 11);
+  const low = G.player.myHp > 0 && G.player.myHp <= 2 && totalHearts > 1;
   for (let i = 0; i < totalHearts; i++) {
-    const row = Math.floor(i / maxPerRow);
-    const col = i % maxPerRow;
+    const row = Math.floor(i / maxPerRow), col = i % maxPerRow;
     const heartsInRow = Math.min(maxPerRow, totalHearts - row * maxPerRow);
-    const x = CW - heartsInRow * heartW - 14 + col * heartW;
-    const y = 8 + row * heartH;
+    const x = CW - heartsInRow * heartW - 11 + col * heartW;
     const hpForHeart = G.player.myHp - i * 2;
-    let state = "empty";
-    if (hpForHeart >= 2) state = "full";
-    else if (hpForHeart === 1) state = "half";
-    drawHeart(G.ui.ctx, x, y, state, heartScale);
+    const state = hpForHeart >= 2 ? "full" : hpForHeart === 1 ? "half" : "empty";
+    const beat = low && i === 0 && Math.floor(Date.now() / 260) % 2 ? -S : 0;
+    drawHeart(G.ui.ctx, x, 10 + row * heartH + beat, state, S);
   }
 }
 
 function renderKeyHUD() {
   if (!G.room.dungeonState || G.player.keyCount <= 0) return;
-  const ctx = G.ui.ctx;
-  const x = 8, y = 34;
-  // Background
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillRect(x, y, 52, 20);
-  // Tiny key icon
-  const ks = SCALE * 0.2;
-  ctx.fillStyle = "#d4a830";
-  ctx.fillRect(x+4+2*ks, y+4, 4*ks, ks);
-  ctx.fillRect(x+4+ks, y+4+ks, 6*ks, ks);
-  ctx.fillRect(x+4+ks, y+4+2*ks, 2*ks, ks);
-  ctx.fillRect(x+4+5*ks, y+4+2*ks, 2*ks, ks);
-  ctx.fillRect(x+4+ks, y+4+3*ks, 6*ks, ks);
-  ctx.fillRect(x+4+3*ks, y+4+4*ks, 2*ks, 4*ks);
-  ctx.fillRect(x+4+5*ks, y+4+6*ks, 2*ks, ks);
-  // Count text
-  ctx.font = "bold 12px monospace";
-  ctx.fillStyle = "#e6b422";
-  ctx.fillText("x" + G.player.keyCount, x + 26, y + 15);
+  _drawCounter("hud_key", G.player.keyCount, 42);
+}
+
+function _drawCounter(icon, count, y) {
+  const ctx = G.ui.ctx, w = ART_ATLAS[icon].w * 2;
+  ctx.font = `22px ${UI_FONT}`;
+  const txt = "x" + count;
+  _drawTag(8, y, w + ctx.measureText(txt).width + 24, 28);
+  ART.draw(ctx, icon, 0, 17, y + Math.round((26 - ART_ATLAS[icon].h * 2) / 2), 2);
+  ctx.fillStyle = "#ffd76a";
+  ctx.fillText(txt, 21 + w, y + 20);
 }
 
 function renderSpiritJarHUD() {
   const count = G.player.spiritJarCount || 0;
   if (count <= 0) return;
-  const ctx = G.ui.ctx;
-  // Position below key HUD (or at y=34 if no keys shown)
+  // Below the key counter when there is one
   const hasKeys = G.room.dungeonState && G.player.keyCount > 0;
-  const x = 8, y = hasKeys ? 58 : 34;
-  // Background
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillRect(x, y, 28, 22);
-  // Tiny spirit jar icon
-  const s = SCALE * 0.18;
-  // Jar body
-  ctx.fillStyle = "#88cccc";
-  ctx.fillRect(x+5+2*s, y+4+3*s, 4*s, 5*s);
-  ctx.fillRect(x+5+s, y+4+4*s, 6*s, 3*s);
-  // Lid
-  ctx.fillStyle = "#8a7060";
-  ctx.fillRect(x+5+2*s, y+4+s, 4*s, 2*s);
-  // Wisp
-  ctx.fillStyle = "#66ffaa";
-  ctx.fillRect(x+5+3*s, y+4+5*s, 2*s, s);
-  ctx.fillRect(x+5+4*s, y+4+4*s, s, s);
-  // Show count if more than 1
-  if (count > 1) {
-    ctx.font = "bold 10px monospace";
-    ctx.fillStyle = "#e6b422";
-    ctx.fillText("x" + count, x + 16, y + 18);
-  }
+  _drawCounter("hud_jar", count, hasKeys ? 74 : 42);
 }
 
 function renderTransition(now) {
@@ -1528,7 +1376,6 @@ function renderTransition(now) {
       G.ui.ctx.fillRect(0, 0, CW, CH);
     } else {
       renderRoom();
-      renderBrightTiles();
       renderPlayers();
       renderDarkness();
       renderUI();
@@ -1549,7 +1396,6 @@ function renderTransition(now) {
     if (dir === "west")  G.ui.ctx.translate(ox - CW, 0);
     if (dir === "east")  G.ui.ctx.translate(ox + CW, 0);
     renderRoom();
-    renderBrightTiles();
     renderPlayers();
     renderDarkness();
     renderUI();
@@ -1580,14 +1426,32 @@ function renderConjuring(now) {
   const FADE_IN_MS = 500;
   if (elapsed < FADE_IN_MS && G.ui.conjuring.oldCanvas) {
     G.ui.ctx.drawImage(G.ui.conjuring.oldCanvas, 0, 0);
-    G.ui.ctx.fillStyle = `rgba(10, 10, 18, ${elapsed / FADE_IN_MS})`;
+    G.ui.ctx.fillStyle = `rgba(18, 12, 34, ${elapsed / FADE_IN_MS})`;
     G.ui.ctx.fillRect(0, 0, CW, CH);
     return true;
   }
 
   // Dark background
-  G.ui.ctx.fillStyle = "#0a0a12";
+  G.ui.ctx.fillStyle = "#120c22";
   G.ui.ctx.fillRect(0, 0, CW, CH);
+
+  // A dungeon archway with something stirring beyond it
+  const arch = ART.cached("conjure_arch", () => {
+    const c = ART.makeCanvas(96, 88), g = c.getContext("2d"), put = (x, y, col) => { g.fillStyle = col; g.fillRect(x, y, 1, 1); };
+    for (let y = 0; y < 88; y++) for (let x = 0; x < 96; x++) {
+      const dx = x - 47.5, dy = y - 42, r = y < 42 ? Math.hypot(dx, dy) : Math.abs(dx), a = Math.atan2(dy, dx);
+      if (r < 29) {
+        const v = 1 - Math.hypot(dx / 29, (y - 60) / 46) + ((x + y) & 1 ? .04 : -.04);
+        put(x, y, v > .55 ? "#4a2a68" : v > .3 ? "#321d50" : v > .1 ? "#22143c" : "#170f2b");
+      } else if (r < 41) {
+        const seg = y < 42 ? (a + Math.PI) / Math.PI * 9 : (y - 42) / 8, f = seg - Math.floor(seg), lit = SCENE.hash(Math.floor(seg), dx < 0 ? 1 : 2, 9);
+        put(x, y, r < 30 || r > 40 || f < .1 ? "#171029" : r > 38.5 && dx - dy * .3 < 14 ? "#9a8fc8" : r < 31.5 ? "#3a3058" : lit > .6 ? "#6a5f8e" : lit > .3 ? "#5a4f7c" : "#4d4370");
+      }
+    }
+    return c;
+  });
+  G.ui.ctx.imageSmoothingEnabled = false;
+  G.ui.ctx.drawImage(arch, CW / 2 - 48 * SCALE, CH * 0.57 - 88 * SCALE, 96 * SCALE, 88 * SCALE);
 
   // Flickering torchlight — two torch sources
   const torches = [
@@ -1595,22 +1459,11 @@ function renderConjuring(now) {
     { x: CW * 0.75, y: CH * 0.4 },
   ];
   for (const torch of torches) {
-    const flicker = 0.3 + 0.15 * Math.sin(t * 8.3) + 0.1 * Math.sin(t * 13.7);
-    const r = 80 + 30 * Math.sin(t * 5.1);
-    const grad = G.ui.ctx.createRadialGradient(torch.x, torch.y, 0, torch.x, torch.y, r);
-    grad.addColorStop(0, `rgba(255, 170, 50, ${flicker * 0.4})`);
-    grad.addColorStop(0.6, `rgba(200, 100, 20, ${flicker * 0.15})`);
-    grad.addColorStop(1, "rgba(0, 0, 0, 0)");
-    G.ui.ctx.fillStyle = grad;
-    G.ui.ctx.fillRect(0, 0, CW, CH);
-
-    // Torch flame
-    const fw = 6 + 2 * Math.sin(t * 9);
-    const fh = 12 + 4 * Math.sin(t * 7);
-    G.ui.ctx.fillStyle = `rgba(255, 200, 60, ${0.6 + 0.3 * Math.sin(t * 11)})`;
-    G.ui.ctx.fillRect(torch.x - fw/2, torch.y - fh, fw, fh);
-    G.ui.ctx.fillStyle = `rgba(255, 100, 20, ${0.4 + 0.2 * Math.sin(t * 8)})`;
-    G.ui.ctx.fillRect(torch.x - fw/2 - 1, torch.y - fh * 0.6, fw + 2, fh * 0.6);
+    const flicker = 0.42 + 0.06 * Math.sin(t * 8.3) + 0.04 * Math.sin(t * 13.7);
+    drawGlow(G.ui.ctx, torch.x, torch.y, 34 * SCALE, "255,150,60", flicker * 0.55);
+    drawGlow(G.ui.ctx, torch.x, torch.y, 18 * SCALE, "255,190,90", flicker * 0.6);
+    ART.draw(G.ui.ctx, "obj_brazier", 0, torch.x - 8 * SCALE, torch.y, SCALE);
+    ART.draw(G.ui.ctx, "obj_flame", Math.floor(t * 9 + torch.x) % 4, torch.x - 9 * SCALE, torch.y - 16 * SCALE, SCALE);
   }
 
   // Drifting particles
@@ -1619,18 +1472,19 @@ function renderConjuring(now) {
     const px = ((seed * 7 + i * 137) % CW);
     const py = CH - ((t * 30 + i * 50) % CH);
     const alpha = 0.2 + 0.3 * Math.sin(t * 2 + i);
-    const size = 1 + (i % 3);
+    const size = SCALE * (1 + (i % 2));
     G.ui.ctx.fillStyle = `rgba(180, 160, 120, ${alpha})`;
     G.ui.ctx.fillRect(px + Math.sin(t * 1.5 + i * 0.7) * 10, py, size, size);
   }
 
   // Atmospheric text
   const textIdx = Math.floor(t / 2) % CONJURE_TEXTS.length;
-  const textAlpha = 0.5 + 0.3 * Math.sin(t * 2);
-  G.ui.ctx.font = "18px monospace";
-  G.ui.ctx.fillStyle = `rgba(180, 170, 140, ${textAlpha})`;
+  const textAlpha = 0.85 + 0.15 * Math.sin(t * 2);
+  G.ui.ctx.font = `32px ${UI_FONT}`;
   G.ui.ctx.textAlign = "center";
-  G.ui.ctx.fillText(CONJURE_TEXTS[textIdx], CW / 2, CH * 0.65);
+  G.ui.ctx.globalAlpha = textAlpha;
+  ART.outlined(G.ui.ctx, CONJURE_TEXTS[textIdx], CW / 2, CH * 0.68, "#ffe9b0", "#1c1230", 6);
+  G.ui.ctx.globalAlpha = 1;
 
   // Debug progress steps (sent when DEBUG_MODE is on)
   const steps = G.ui.conjuring.progressSteps;
@@ -1847,21 +1701,17 @@ function renderDungeonMinimap() {
   const gridW = maxC - minC + 1;
   const gridH = maxR - minR + 1;
 
-  const cellSize = 10;
+  const cellSize = 12;
   const gap = 2;
   const step = cellSize + gap;
-  const pad = 8;
+  const pad = 14;
 
   const mapW = gridW * step - gap + pad * 2;
   const mapH = gridH * step - gap + pad * 2;
   const mapX = CW - mapW - 6;
   const mapY = CH - mapH - 6;
 
-  // Semi-transparent background
-  G.ui.ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-  G.ui.ctx.beginPath();
-  roundRect(G.ui.ctx, mapX, mapY, mapW, mapH, 4);
-  G.ui.ctx.fill();
+  ART.nine(G.ui.ctx, "panel", mapX, mapY, mapW, mapH, 5, 2);
 
   // Helper: get center of a cell on the minimap
   const cellCenter = (c, r) => ({
@@ -1920,7 +1770,7 @@ function renderDungeonMinimap() {
       for (let c = minC; c <= maxC; c++) {
         const cx = mapX + pad + (c - minC) * step;
         const cy = mapY + pad + (r - minR) * step;
-        G.ui.ctx.fillStyle = "rgba(30, 35, 50, 0.45)";
+        G.ui.ctx.fillStyle = "#3d3160";
         G.ui.ctx.fillRect(cx, cy, cellSize, cellSize);
       }
     }
@@ -2002,8 +1852,11 @@ function renderDungeonMinimap() {
       }
     } else if (hasMap) {
       // Map — reveals which cells are actual rooms
-      G.ui.ctx.fillStyle = "rgba(100, 120, 160, 0.65)";
+      G.ui.ctx.fillStyle = "#6a5f9c";
       G.ui.ctx.fillRect(cx, cy, cellSize, cellSize);
+      G.ui.ctx.fillStyle = "#9a8fc8";
+      G.ui.ctx.fillRect(cx, cy, cellSize, 2);
+      G.ui.ctx.fillRect(cx, cy, 2, cellSize);
     }
     // Compass-only: cells already drawn as full grid above
 
@@ -2026,25 +1879,26 @@ function renderDungeonMinimap() {
 
     // Entrance marker (map only, non-debug)
     if (cell.ent && (isDebug || hasMap)) {
-      G.ui.ctx.fillStyle = "rgba(80, 220, 80, 0.9)";
-      const mx = cx + cellSize / 2, my = cy + cellSize / 2;
-      G.ui.ctx.beginPath();
-      G.ui.ctx.arc(mx, my, 2, 0, Math.PI * 2);
-      G.ui.ctx.fill();
+      G.ui.ctx.fillStyle = "#7fe07a";
+      G.ui.ctx.fillRect(cx + 4, cy + 4, 4, 4);
     }
 
     // Boss room marker (compass collected, non-debug only)
     if (!isDebug && hasCompass && ds.bossCell &&
         cell.c === ds.bossCell[0] && cell.r === ds.bossCell[1]) {
-      G.ui.ctx.fillStyle = "rgba(220, 40, 40, 0.9)";
-      G.ui.ctx.fillRect(cx + 3, cy + 3, cellSize - 6, cellSize - 6);
+      ART.draw(G.ui.ctx, "skull", 0, cx, cy + 1, 1);
     }
     // Treasure chest marker (compass collected, treasure not yet picked up)
     if (!isDebug && hasCompass && ds.treasureCell &&
         cell.c === ds.treasureCell[0] && cell.r === ds.treasureCell[1]) {
-      const pulse = 0.7 + 0.3 * Math.sin(Date.now() / 400);
-      G.ui.ctx.fillStyle = `rgba(220, 180, 40, ${pulse})`;
-      G.ui.ctx.fillRect(cx + 2, cy + 2, cellSize - 4, cellSize - 4);
+      G.ui.ctx.globalAlpha = 0.75 + 0.25 * Math.sin(Date.now() / 400);
+      G.ui.ctx.fillStyle = "#2b1a33";
+      G.ui.ctx.fillRect(cx + 1, cy + 2, 10, 8);
+      G.ui.ctx.fillStyle = "#e6b04a";
+      G.ui.ctx.fillRect(cx + 2, cy + 3, 8, 6);
+      G.ui.ctx.fillStyle = "#fff3c4";
+      G.ui.ctx.fillRect(cx + 5, cy + 5, 2, 2);
+      G.ui.ctx.globalAlpha = 1;
     }
   }
 
@@ -2057,10 +1911,10 @@ function renderDungeonMinimap() {
         const opx = mapX + pad + (op.c - minC) * step + cellSize / 2;
         const opy = mapY + pad + (op.r - minR) * step + cellSize / 2;
         const color = SHIRT_COLORS[op.color_index % SHIRT_COLORS.length];
+        G.ui.ctx.fillStyle = "#1c1230";
+        G.ui.ctx.fillRect(opx - 4, opy - 4, 8, 8);
         G.ui.ctx.fillStyle = color;
-        G.ui.ctx.beginPath();
-        G.ui.ctx.arc(opx, opy, 2, 0, Math.PI * 2);
-        G.ui.ctx.fill();
+        G.ui.ctx.fillRect(opx - 3, opy - 3, 6, 6);
       }
     }
   }
@@ -2073,11 +1927,10 @@ function renderDungeonMinimap() {
       // Compass/debug: blinking yellow dot showing current room
       const blink = Math.sin(Date.now() / 200) > 0;
       if (blink) {
-        G.ui.ctx.fillStyle = "rgba(255, 230, 50, 0.9)";
-        const mx = px + cellSize / 2, my = py + cellSize / 2;
-        G.ui.ctx.beginPath();
-        G.ui.ctx.arc(mx, my, 2.5, 0, Math.PI * 2);
-        G.ui.ctx.fill();
+        G.ui.ctx.fillStyle = "#2b1a33";
+        G.ui.ctx.fillRect(px + 2, py + 2, 8, 8);
+        G.ui.ctx.fillStyle = "#ffe25a";
+        G.ui.ctx.fillRect(px + 3, py + 3, 6, 6);
       }
     }
   }
@@ -2094,27 +1947,16 @@ function renderDungeonMinimap() {
 // Edge arrows — directional indicators for players in other rooms
 // ---------------------------------------------------------------------------
 
-function _drawArrowTriangle(ctx, cx, cy, direction, color, size) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  switch (direction) {
-    case "north": ctx.moveTo(cx, cy - size); ctx.lineTo(cx - size / 2, cy); ctx.lineTo(cx + size / 2, cy); break;
-    case "south": ctx.moveTo(cx, cy + size); ctx.lineTo(cx - size / 2, cy); ctx.lineTo(cx + size / 2, cy); break;
-    case "east":  ctx.moveTo(cx + size, cy); ctx.lineTo(cx, cy - size / 2); ctx.lineTo(cx, cy + size / 2); break;
-    case "west":  ctx.moveTo(cx - size, cy); ctx.lineTo(cx, cy - size / 2); ctx.lineTo(cx, cy + size / 2); break;
-  }
-  ctx.closePath();
-  ctx.fill();
+function _drawArrowIcon(ctx, cx, cy, direction, color) {
+  const c = ART.tinted("arrow", { north: 0, east: 1, south: 2, west: 3 }[direction], color), S = 2;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(c, Math.round(cx - c.width * S / 2), Math.round(cy - c.height * S / 2), c.width * S, c.height * S);
 }
 
 function _drawSkullIcon(ctx, cx, cy, color) {
-  ctx.font = "bold 12px monospace";
-  ctx.fillStyle = color;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("\u2620", cx, cy);
-  ctx.textAlign = "start";
-  ctx.textBaseline = "alphabetic";
+  const c = ART.tinted("skull", 0, color), S = 2;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(c, Math.round(cx - c.width * S / 2), Math.round(cy - c.height * S / 2), c.width * S, c.height * S);
 }
 
 function _getDirectionToCell(myCell, theirCell) {
@@ -2134,8 +1976,7 @@ function renderPlayerArrows() {
   if (!G.room.currentRoom) return;
 
   const ctx = G.ui.ctx;
-  const arrowSize = 7;
-  const spacing = 18;
+  const spacing = 26;
 
   // Collect arrows by direction: { north: [{color, dead}], ... }
   const dirArrows = { north: [], south: [], east: [], west: [] };
@@ -2176,10 +2017,10 @@ function renderPlayerArrows() {
   // Check if there's anything to draw
   const totalArrows = dirArrows.north.length + dirArrows.south.length +
                       dirArrows.east.length + dirArrows.west.length;
-  if (totalArrows === 0) return;
+  if (totalArrows === 0 || !ART.isReady()) return;
 
   // Gentle pulse for visibility
-  const pulse = 0.7 + 0.3 * Math.sin(Date.now() / 500);
+  const pulse = 0.875 + 0.125 * Math.sin(Date.now() / 500);
   ctx.globalAlpha = pulse;
 
   // Draw arrows for each direction
@@ -2190,11 +2031,11 @@ function renderPlayerArrows() {
     const startX = CW / 2 - totalW / 2 + spacing / 2;
     for (let i = 0; i < arr.length; i++) {
       const x = startX + i * spacing;
-      const y = 30;
+      const y = 24;
       if (arr[i].dead) {
         _drawSkullIcon(ctx, x, y, arr[i].color);
       } else {
-        _drawArrowTriangle(ctx, x, y, "north", arr[i].color, arrowSize);
+        _drawArrowIcon(ctx, x, y, "north", arr[i].color);
       }
     }
   }
@@ -2210,7 +2051,7 @@ function renderPlayerArrows() {
       if (arr[i].dead) {
         _drawSkullIcon(ctx, x, y, arr[i].color);
       } else {
-        _drawArrowTriangle(ctx, x, y, "south", arr[i].color, arrowSize);
+        _drawArrowIcon(ctx, x, y, "south", arr[i].color);
       }
     }
   }
@@ -2226,7 +2067,7 @@ function renderPlayerArrows() {
       if (arr[i].dead) {
         _drawSkullIcon(ctx, x, y, arr[i].color);
       } else {
-        _drawArrowTriangle(ctx, x, y, "west", arr[i].color, arrowSize);
+        _drawArrowIcon(ctx, x, y, "west", arr[i].color);
       }
     }
   }
@@ -2237,12 +2078,12 @@ function renderPlayerArrows() {
     const totalH = arr.length * spacing;
     const startY = CH / 2 - totalH / 2 + spacing / 2;
     for (let i = 0; i < arr.length; i++) {
-      const x = CW - 30;
+      const x = CW - 20;
       const y = startY + i * spacing;
       if (arr[i].dead) {
         _drawSkullIcon(ctx, x, y, arr[i].color);
       } else {
-        _drawArrowTriangle(ctx, x, y, "east", arr[i].color, arrowSize);
+        _drawArrowIcon(ctx, x, y, "east", arr[i].color);
       }
     }
   }
@@ -2298,6 +2139,16 @@ registerTweak("BRIGHT_TILE_RADIUS", {
   get: () => BRIGHT_TILE_RADIUS, set: v => { BRIGHT_TILE_RADIUS = v; },
   group: "Camera & Light", label: "Bright Tile Radius (tiles)",
   min: 0.5, max: 10, step: 0.5,
+});
+registerTweak("DAY_LENGTH_MIN", {
+  get: () => DAY_LENGTH_MIN, set: v => { DAY_LENGTH_MIN = v; },
+  group: "Camera & Light", label: "Day Length (min)",
+  min: 1, max: 120, step: 1,
+});
+registerTweak("TIME_OF_DAY", {
+  get: () => TIME_OF_DAY, set: v => { TIME_OF_DAY = v; },
+  group: "Camera & Light", label: "Pin Time of Day (-1 = clock)",
+  min: -1, max: 1, step: 0.05,
 });
 registerTweak("ITEM_PICKUP_DURATION", {
   get: () => ITEM_PICKUP_DURATION, set: v => { ITEM_PICKUP_DURATION = v; },
