@@ -52,6 +52,19 @@ journalctl -u notzelda -n 30 --no-pager
    bash deploy/uninstall_ollama.sh
    ```
 
+## NPC chat over the Claude API instead
+
+Add these to `/opt/NotZelda/.env`, then do a routine deploy:
+
+```
+NPC_BACKEND=api
+ANTHROPIC_API_KEY=<key from the Claude Console>
+```
+
+Leave `AI_BACKEND` as it is: it also controls content generation, which must not use the API. Chat is capped at `NPC_CHATS_PER_HOUR` (`server/npc_chat.py`) for the whole server; give the key's workspace a spend limit as well. If a call fails, the NPC says its static line and the reason is in `journalctl -u notzelda`.
+
+With `NPC_BACKEND=api` set, `setup_llamacpp.sh` switches `notzelda-llama` off, which frees the memory the local model uses, and leaves the binary and model on disk. Don't switch it off by hand with `systemctl disable`: a systemd drop-in starts it again whenever the game restarts, and the script removes that too. To go back, remove the `NPC_BACKEND` line and deploy again.
+
 ## Knobs (env vars for `setup_llamacpp.sh`)
 
 | Var | Default | Purpose |
