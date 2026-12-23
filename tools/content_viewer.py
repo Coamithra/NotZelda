@@ -823,6 +823,8 @@ async def main():
     backend = ai_generator.AI_BACKEND
     if backend == "cli":
         print(f"  Backend: CLI (uses your Claude subscription)")
+    elif backend != "api":
+        print(f"  Backend: {backend} (can't generate content — generation disabled)")
     else:
         has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
         print(f"  Backend: API ({'key set' if has_key else 'NO KEY — generation disabled'})")

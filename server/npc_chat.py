@@ -44,14 +44,17 @@ def _load_prompt(filename: str, **kwargs: str) -> str:
 # ---------------------------------------------------------------------------
 
 # Backend: "cli" (Claude CLI), "api" (Anthropic API), "llamacpp" (local llama.cpp via llmfacade).
+# NPC_BACKEND applies to NPC chat only and defaults to AI_BACKEND. It is separate because
+# AI_BACKEND also drives content generation (ai_generator.py), which must never use the API.
 # "ollama" is accepted as a deprecated alias for "llamacpp" so .env files from the previous
 # Ollama-based deployment still work; the request goes through llmfacade either way.
-AI_BACKEND = os.environ.get("AI_BACKEND", "cli").lower()
-if AI_BACKEND == "ollama":
-    AI_BACKEND = "llamacpp"
-NPC_MODEL = "claude-haiku-4-5-20251001"
+NPC_BACKEND = (os.environ.get("NPC_BACKEND") or os.environ.get("AI_BACKEND") or "cli").lower()
+if NPC_BACKEND == "ollama":
+    NPC_BACKEND = "llamacpp"
+NPC_MODEL = "claude-haiku-5-5"
 NPC_TIMEOUT = 30.0          # seconds — shorter than content gen
 NPC_API_TIMEOUT = 10.0      # API is faster
+NPC_API_MAX_TOKENS = 1024   # covers the model's thinking plus the one-sentence reply
 NPC_LOCAL_TIMEOUT = 45.0    # seconds — CPU-only inference on CX22 is slow
 # Conversation turns per player-NPC pair. Keep small to fit inside the
 # llama-server context window — match it to your `--ctx-size` launch flag.
@@ -68,8 +71,10 @@ LLAMACPP_MODEL = os.environ.get("LLAMACPP_MODEL", "gemma-2-2b-it-q4_k_m")
 NPC_LOCAL_MAX_TOKENS = 80   # ~200 chars max output; caps CPU inference time
 
 # Lazy llmfacade handles — built on first use so the import is optional when
-# AI_BACKEND != "llamacpp".
+# NPC_BACKEND != "llamacpp".
 _llamacpp_model = None
+# Cached AsyncAnthropic client, built on the first "api" call.
+_api_client = None
 
 
 def _get_llamacpp_model():
@@ -77,7 +82,7 @@ def _get_llamacpp_model():
     global _llamacpp_model
     if _llamacpp_model is not None:
         return _llamacpp_model
-    # Lazy import — keeps llmfacade optional when AI_BACKEND != "llamacpp".
+    # Lazy import — keeps llmfacade optional when NPC_BACKEND != "llamacpp".
     from llmfacade import LLM
     llm = LLM.default()
     provider = llm.new_provider(
@@ -94,11 +99,19 @@ _warmup_tasks: set[asyncio.Task] = set()
 
 
 def warmup_npc_model():
-    """Fire-and-forget ping to preload the llama-server model into memory.
+    """Get the NPC chat backend ready at startup, before players connect.
 
-    Called on first player join so the model is warm when someone talks to an NPC.
+    llamacpp: fire-and-forget ping to preload the model into memory.
+    api: import the SDK and build the client now, because doing it on the first
+    chat would stall the game loop. Also reports a missing key early.
     """
-    if AI_BACKEND != "llamacpp":
+    if NPC_BACKEND == "api":
+        try:
+            _get_api_client()
+        except Exception as e:
+            log.debug(f"[NPC_CHAT] API client setup failed, NPCs will use static dialog: {e}")
+        return
+    if NPC_BACKEND != "llamacpp":
         return
 
     async def _ping():
@@ -306,8 +319,9 @@ def _build_system_prompt(guard: dict, room_id: str, player_name: str, player_des
                          situation_context: str = "") -> tuple[str, str]:
     """Build a system prompt for NPC conversation.
 
-    Returns (static_prompt, dynamic_prompt) — split for prompt caching.
-    The static part is per-NPC (cacheable across all players talking to this NPC).
+    Returns (static_prompt, dynamic_prompt) — split so the llamacpp backend can
+    reuse a saved KV cache of the static part (see npc_kv_cache.py).
+    The static part is per-NPC (the same for all players talking to this NPC).
     The dynamic part is per-player (small, changes per conversation).
     """
     room = game.rooms.get(room_id, {})
@@ -363,13 +377,13 @@ def _build_system_prompt(guard: dict, room_id: str, player_name: str, player_des
 # ---------------------------------------------------------------------------
 
 def _active_backend_and_model() -> tuple[str, str]:
-    """Resolve AI_BACKEND to a concrete (backend, model_id) pair.
+    """Resolve NPC_BACKEND to a concrete (backend, model_id) pair.
 
     Anything other than ``llamacpp``/``api`` falls back to the Claude CLI.
     """
-    if AI_BACKEND == "llamacpp":
+    if NPC_BACKEND == "llamacpp":
         return "llamacpp", LLAMACPP_MODEL
-    if AI_BACKEND == "api":
+    if NPC_BACKEND == "api":
         return "api", NPC_MODEL
     return "cli", NPC_MODEL
 
@@ -403,7 +417,6 @@ async def _call_npc_llm(static_prompt: str, dynamic_prompt: str,
 async def _call_cli(static_prompt: str, dynamic_prompt: str,
                     messages: list[dict]) -> str:
     """Call the local Claude CLI for NPC chat."""
-    # CLI doesn't support prompt caching — concatenate both parts
     system_prompt = static_prompt + "\n\n" + dynamic_prompt
 
     # Build a conversation prompt from history
@@ -442,50 +455,54 @@ async def _call_cli(static_prompt: str, dynamic_prompt: str,
     return text.strip()
 
 
-async def _call_api(static_prompt: str, dynamic_prompt: str,
-                    messages: list[dict]) -> str:
-    """Call the Anthropic API for NPC chat with prompt caching.
-
-    The system prompt is split into two blocks:
-    - Static (NPC identity, personality, world, rules) — marked for caching
-      so it's reused across all players talking to the same NPC.
-    - Dynamic (player name, description, gift status) — small, uncached,
-      changes per player without invalidating the cached prefix.
-
-    Note: Haiku requires ~2048 tokens in the cached prefix for caching to
-    activate. Shorter prompts are sent correctly but may not get cache hits.
-    """
+def _get_api_client():
+    """Return a cached async Anthropic client for NPC chat."""
+    global _api_client
+    if _api_client is not None:
+        return _api_client
+    # Lazy import — only the "api" backend needs the SDK.
     import anthropic
 
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
         raise RuntimeError("ANTHROPIC_API_KEY not set")
+    _api_client = anthropic.AsyncAnthropic(
+        api_key=api_key, timeout=NPC_API_TIMEOUT, max_retries=1)
+    return _api_client
 
-    client = anthropic.Anthropic(api_key=api_key)
+
+async def _call_api(static_prompt: str, dynamic_prompt: str,
+                    messages: list[dict]) -> str | None:
+    """Call the Anthropic API for NPC chat.
+
+    Returns None when there is no usable line (declined, or cut off before any
+    text), so the caller falls back to the NPC's static dialog.
+
+    The prompt is not marked for caching: it is shorter than the model's
+    minimum cacheable prefix, so a marker would do nothing.
+    """
+    client = _get_api_client()
+    # The outer timeout covers the SDK's retry as well as the first attempt.
     response = await asyncio.wait_for(
-        asyncio.get_running_loop().run_in_executor(
-            None,
-            lambda: client.messages.create(
-                model=NPC_MODEL,
-                max_tokens=100,
-                system=[
-                    {
-                        "type": "text",
-                        "text": static_prompt,
-                        "cache_control": {"type": "ephemeral"},
-                    },
-                    {
-                        "type": "text",
-                        "text": dynamic_prompt,
-                    },
-                ],
-                messages=messages,
-                metadata={"user_id": "notzelda-npc-chat"},
-            )
+        client.messages.create(
+            model=NPC_MODEL,
+            max_tokens=NPC_API_MAX_TOKENS,
+            output_config={"effort": "low"},
+            system=static_prompt + "\n\n" + dynamic_prompt,
+            messages=messages,
+            metadata={"user_id": "notzelda-npc-chat"},
         ),
         timeout=NPC_API_TIMEOUT,
     )
-    return response.content[0].text.strip()
+    if response.stop_reason == "refusal":
+        log.debug("[NPC_CHAT] API declined to answer, using static dialog")
+        return None
+    # A reply can start with thinking blocks, so pick text by type, not position.
+    text = "".join(b.text for b in response.content if b.type == "text").strip()
+    if not text:
+        log.debug(f"[NPC_CHAT] API reply had no text (stop_reason={response.stop_reason})")
+        return None
+    return text
 
 
 async def _call_llamacpp(static_prompt: str, dynamic_prompt: str,
@@ -576,7 +593,7 @@ async def handle_npc_chat(player, guard: dict, text: str):
         return
 
     # --- Server-wide hourly budget (skipped for llamacpp — it's free) ---
-    if AI_BACKEND != "llamacpp":
+    if NPC_BACKEND != "llamacpp":
         if now - _hourly_reset_time >= 3600:
             _hourly_chat_count = 0
             _hourly_reset_time = now
@@ -609,9 +626,13 @@ async def handle_npc_chat(player, guard: dict, text: str):
 
     # Trim history
     if len(_conversations[conv_key]) > MAX_HISTORY * 2:
-        _conversations[conv_key] = _conversations[conv_key][-MAX_HISTORY * 2:]
+        trimmed = _conversations[conv_key][-MAX_HISTORY * 2:]
+        # The API rejects a history that opens with the NPC's own line.
+        while trimmed[0]["role"] != "user":
+            trimmed.pop(0)
+        _conversations[conv_key] = trimmed
 
-    # Build system prompt (split for caching — static is per-NPC, dynamic is per-player)
+    # Build system prompt (static is per-NPC, dynamic is per-player)
     situation = _build_situation_context(guard, player.room, player)
     static_prompt, dynamic_prompt = _build_system_prompt(
         guard, player.room, player.name,

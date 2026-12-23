@@ -49,6 +49,32 @@ def test_call_cli_strips_api_key():
 
 
 # ---------------------------------------------------------------------------
+# Test: NPC chat's CLI call strips the key too (the key is in .env when
+# NPC_BACKEND=api)
+# ---------------------------------------------------------------------------
+
+def test_npc_cli_strips_api_key():
+    """Ensure npc_chat._call_cli does NOT pass ANTHROPIC_API_KEY to the subprocess."""
+    from server.npc_chat import _call_cli
+    import asyncio
+
+    captured_env = {}
+
+    def fake_run(cmd, **kwargs):
+        captured_env.update(kwargs["env"])
+        return MagicMock(returncode=0, stdout='{"result": "test"}', stderr="")
+
+    with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant-api03-FAKE-KEY-FOR-TESTING"}), \
+         patch("subprocess.run", side_effect=fake_run):
+        asyncio.run(_call_cli("static", "dynamic", [{"role": "user", "content": "hi"}]))
+
+    assert captured_env, "the CLI subprocess was never started"
+    assert "ANTHROPIC_API_KEY" not in captured_env, \
+        "CRITICAL: ANTHROPIC_API_KEY leaked into the NPC chat CLI subprocess!"
+    print("  PASS: npc_chat._call_cli strips ANTHROPIC_API_KEY from subprocess env")
+
+
+# ---------------------------------------------------------------------------
 # Test: AI_BACKEND defaults to "cli"
 # ---------------------------------------------------------------------------
 
@@ -61,6 +87,32 @@ def test_backend_defaults_to_cli():
         backend = os.environ.get("AI_BACKEND", "cli").lower()
     assert backend == "cli", f"AI_BACKEND defaulted to {backend!r}, expected 'cli'"
     print("  PASS: AI_BACKEND defaults to 'cli'")
+
+
+# ---------------------------------------------------------------------------
+# Test: content generation never uses the API unless AI_BACKEND is "api"
+# ---------------------------------------------------------------------------
+
+def test_generation_needs_explicit_api_backend():
+    """With a key present, AI_BACKEND=llamacpp must not reach the paid API."""
+    from server import ai_generator
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    async def generate():
+        assert await ai_generator.generate_room("fire", 5) is None
+        # Straight to the dispatcher, past generate_room's own check.
+        assert await ai_generator._call_ai("system", "user", lambda data: [], "test") is None
+
+    with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant-api03-FAKE-KEY-FOR-TESTING"}), \
+         patch.object(ai_generator, "AI_BACKEND", "llamacpp"), \
+         patch.object(ai_generator, "_call_api", AsyncMock()) as api, \
+         patch.object(ai_generator, "_call_cli", AsyncMock()) as cli:
+        asyncio.run(generate())
+
+    assert not api.called, "CRITICAL: AI_BACKEND=llamacpp sent content generation to the API!"
+    assert not cli.called, "AI_BACKEND=llamacpp sent content generation to the CLI"
+    print("  PASS: content generation needs AI_BACKEND=api to use the API")
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +162,9 @@ def test_content_viewer_no_api_override():
 if __name__ == "__main__":
     tests = [
         test_call_cli_strips_api_key,
+        test_npc_cli_strips_api_key,
         test_backend_defaults_to_cli,
+        test_generation_needs_explicit_api_backend,
         test_env_file_no_api_backend,
         test_content_viewer_no_api_override,
     ]

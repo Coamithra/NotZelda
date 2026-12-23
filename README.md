@@ -56,15 +56,15 @@ Opens on http://localhost:8080. Connect with any modern browser.
 
 ### Optional: AI NPC Chat
 
-NPC chat supports three backends, configured via `AI_BACKEND` in `.env`:
+NPC chat supports three backends, configured via `NPC_BACKEND` in `.env` (when unset, it follows `AI_BACKEND`, which also controls AI content generation):
 
 | Backend | Config | Notes |
 |---------|--------|-------|
 | `cli` (default) | Needs `claude` CLI installed | Uses Claude subscription, no API key needed |
-| `api` | Set `ANTHROPIC_API_KEY` in `.env` | Direct API calls to Claude Haiku |
+| `api` | Set `ANTHROPIC_API_KEY` in `.env` | Direct API calls to Claude Haiku, billed per use. Players' names, descriptions and chat messages are sent to Anthropic. |
 | `llamacpp` | Run [`llama-server`](https://github.com/ggml-org/llama.cpp) locally; routed via [LLMFacade](https://github.com/Coamithra/LLMFacade). Override `LLAMACPP_BASE_URL` (default `http://localhost:8080/v1`) and `LLAMACPP_MODEL` to taste. | Fully local, no API key needed |
 
-`AI_BACKEND=ollama` is still accepted as a deprecated alias for `llamacpp` so existing `.env` files keep working — but the request goes through llmfacade against `llama-server`, not Ollama. Old `OLLAMA_URL` / `OLLAMA_MODEL` env vars are no longer read at all — set `LLAMACPP_BASE_URL` / `LLAMACPP_MODEL` instead.
+`ollama` is still accepted as a deprecated alias for `llamacpp` so existing `.env` files keep working — but the request goes through llmfacade against `llama-server`, not Ollama. Old `OLLAMA_URL` / `OLLAMA_MODEL` env vars are no longer read at all — set `LLAMACPP_BASE_URL` / `LLAMACPP_MODEL` instead.
 
 > **Local dev port note:** the game server defaults to port 8080 (`http://localhost:8080`) and `llama-server`'s default is *also* 8080. Run `llama-server` on a different port locally (e.g. `--port 8090`) and set `LLAMACPP_BASE_URL=http://localhost:8090/v1` to avoid the collision. (Production runs the game on 8443/wss, so they don't fight there.)
 

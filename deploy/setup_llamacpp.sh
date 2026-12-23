@@ -10,6 +10,9 @@
 #     LLAMACPP_BASE_URL=http://localhost:8081/v1
 #     LLAMACPP_MODEL=<basename of GGUF without extension>
 # then `systemctl restart notzelda`.
+#
+# With NPC_BACKEND=api in that .env the local model is not used: the script then
+# switches llama-server off (keeping the binary and model on disk) and exits.
 
 set -euo pipefail
 
@@ -30,6 +33,7 @@ UNIT_TEMPLATE="$SCRIPT_DIR/${SERVICE_NAME}.service"
 UNIT_TARGET="/etc/systemd/system/${SERVICE_NAME}.service"
 DROPIN_DIR="/etc/systemd/system/${NOTZELDA_UNIT}.d"
 DROPIN_FILE="$DROPIN_DIR/llama.conf"
+GAME_ENV="$SCRIPT_DIR/../.env"
 
 log()  { printf '\033[1;36m[setup_llamacpp]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[setup_llamacpp WARN]\033[0m %s\n' "$*" >&2; }
@@ -37,6 +41,19 @@ fail() { printf '\033[1;31m[setup_llamacpp ERROR]\033[0m %s\n' "$*" >&2; exit 1;
 
 [ "$(id -u)" = 0 ] || fail "Run as root."
 [ -f "$UNIT_TEMPLATE" ] || fail "Missing unit template: $UNIT_TEMPLATE"
+
+# === 0. NPC chat over the Claude API: switch llama-server off and stop here. ===
+# The drop-in has to go too: its `Wants=` starts llama-server again on every
+# game restart, even when the unit is disabled.
+if grep -qiE '^[[:space:]]*NPC_BACKEND[[:space:]]*=[[:space:]]*api[[:space:]]*$' "$GAME_ENV" 2>/dev/null; then
+  log "NPC_BACKEND=api in .env: switching $SERVICE_NAME off (binary and model stay on disk)."
+  rm -f "$DROPIN_FILE"
+  systemctl daemon-reload
+  if [ -f "$UNIT_TARGET" ]; then
+    systemctl disable --now "$SERVICE_NAME"
+  fi
+  exit 0
+fi
 
 # Single tmpdir for the whole script — auto-cleanup on any exit.
 tmp=$(mktemp -d)
@@ -146,8 +163,8 @@ if [ "$unit_changed" -eq 1 ]; then
   log "Writing $UNIT_TARGET"
   cp "$tmp/${SERVICE_NAME}.service" "$UNIT_TARGET"
   systemctl daemon-reload
-  systemctl enable "$SERVICE_NAME" >/dev/null
 fi
+systemctl enable "$SERVICE_NAME" >/dev/null
 
 # === 7. Drop-in: order notzelda after llama so reboots come up cleanly. ===
 # `Before=` in the llama unit only orders units started in the same transaction;
