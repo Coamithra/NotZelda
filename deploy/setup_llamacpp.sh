@@ -14,7 +14,7 @@
 set -euo pipefail
 
 # === Config (override via env) ===
-LLAMACPP_VERSION="${LLAMACPP_VERSION:-latest}"             # GitHub release tag (e.g. b9010) or "latest"
+LLAMACPP_VERSION="${LLAMACPP_VERSION:-b9025}"              # GitHub release tag, or "latest". Pinned so routine deploys never upgrade it.
 LLAMACPP_DIR="${LLAMACPP_DIR:-/opt/llama.cpp}"             # extracted release lives here
 MODELS_DIR="${MODELS_DIR:-/opt/NotZelda/models}"           # GGUF files live here
 MODEL_FILE="${MODEL_FILE:-gemma-2-2b-it-Q4_K_M.gguf}"
