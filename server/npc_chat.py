@@ -99,10 +99,18 @@ _warmup_tasks: set[asyncio.Task] = set()
 
 
 def warmup_npc_model():
-    """Fire-and-forget ping to preload the llama-server model into memory.
+    """Get the NPC chat backend ready at startup, before players connect.
 
-    Called on first player join so the model is warm when someone talks to an NPC.
+    llamacpp: fire-and-forget ping to preload the model into memory.
+    api: import the SDK and build the client now, because doing it on the first
+    chat would stall the game loop. Also reports a missing key early.
     """
+    if NPC_BACKEND == "api":
+        try:
+            _get_api_client()
+        except Exception as e:
+            log.debug(f"[NPC_CHAT] API client setup failed, NPCs will use static dialog: {e}")
+        return
     if NPC_BACKEND != "llamacpp":
         return
 

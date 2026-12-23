@@ -61,7 +61,7 @@ NPC chat supports three backends, configured via `NPC_BACKEND` in `.env` (when u
 | Backend | Config | Notes |
 |---------|--------|-------|
 | `cli` (default) | Needs `claude` CLI installed | Uses Claude subscription, no API key needed |
-| `api` | Set `ANTHROPIC_API_KEY` in `.env` | Direct API calls to Claude Haiku, billed per use. Players' chat messages are sent to Anthropic. |
+| `api` | Set `ANTHROPIC_API_KEY` in `.env` | Direct API calls to Claude Haiku, billed per use. Players' names, descriptions and chat messages are sent to Anthropic. |
 | `llamacpp` | Run [`llama-server`](https://github.com/ggml-org/llama.cpp) locally; routed via [LLMFacade](https://github.com/Coamithra/LLMFacade). Override `LLAMACPP_BASE_URL` (default `http://localhost:8080/v1`) and `LLAMACPP_MODEL` to taste. | Fully local, no API key needed |
 
 `ollama` is still accepted as a deprecated alias for `llamacpp` so existing `.env` files keep working — but the request goes through llmfacade against `llama-server`, not Ollama. Old `OLLAMA_URL` / `OLLAMA_MODEL` env vars are no longer read at all — set `LLAMACPP_BASE_URL` / `LLAMACPP_MODEL` instead.

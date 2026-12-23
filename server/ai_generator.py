@@ -41,6 +41,20 @@ MAX_RETRIES = 1                 # single retry on validation failure per step
 #          "cli" shells out to local `claude` CLI (uses your subscription)
 AI_BACKEND = os.environ.get("AI_BACKEND", "cli").lower()
 
+
+def _backend_unavailable() -> str | None:
+    """Return why content can't be generated right now, or None if it can.
+
+    AI_BACKEND may hold a value that only NPC chat supports (e.g. "llamacpp").
+    That must never fall through to the paid API.
+    """
+    if AI_BACKEND == "cli":
+        return None
+    if AI_BACKEND == "api":
+        return None if os.environ.get("ANTHROPIC_API_KEY") else "No ANTHROPIC_API_KEY set"
+    return f"AI_BACKEND={AI_BACKEND} can't generate content"
+
+
 DATA_DIR = Path(__file__).parent.parent / "data"
 
 # ---------------------------------------------------------------------------
@@ -1018,8 +1032,10 @@ async def _call_ai(
             cache_write_tokens = cache_read_tokens = 0
             if AI_BACKEND == "cli":
                 raw_text, input_tokens, output_tokens = await _call_cli(system_prompt, prompt)
-            else:
+            elif AI_BACKEND == "api":
                 raw_text, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens = await _call_api(system_prompt, prompt)
+            else:
+                raise RuntimeError(_backend_unavailable())
 
             if input_tokens or output_tokens:
                 usage_tracker.record(input_tokens, output_tokens,
@@ -1117,8 +1133,8 @@ async def generate_monster_design(
 
     Returns: {"kind", "tags", "stats", "behavior"} or None.
     """
-    if AI_BACKEND == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
-        log.debug("[GEN] No ANTHROPIC_API_KEY set — skipping monster design generation")
+    if (reason := _backend_unavailable()):
+        log.debug(f"[GEN] {reason} — skipping monster design generation")
         return None
 
     prompt = _build_monster_design_prompt(theme, difficulty, existing_monsters or [])
@@ -1169,8 +1185,8 @@ async def generate_monster_sprite(
 
     Returns: {"sprite": {"colors": {...}, "frames": [...]}} or None.
     """
-    if AI_BACKEND == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
-        log.debug("[GEN] No ANTHROPIC_API_KEY set — skipping monster sprite generation")
+    if (reason := _backend_unavailable()):
+        log.debug(f"[GEN] {reason} — skipping monster sprite generation")
         return None
 
     prompt = _build_monster_sprite_prompt(kind, tags or [], attack_types or [], theme)
@@ -1216,8 +1232,8 @@ async def generate_tiles(
 
     Returns: list of tile dicts [{id, walkable, tags, colors, layers}], or None.
     """
-    if AI_BACKEND == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
-        log.debug("[GEN] No ANTHROPIC_API_KEY set — skipping tile generation")
+    if (reason := _backend_unavailable()):
+        log.debug(f"[GEN] {reason} — skipping tile generation")
         return None
 
     prompt = _build_tiles_prompt(theme, difficulty, existing_tiles or [], count)
@@ -1308,8 +1324,8 @@ async def generate_layout(
 
     Returns: {"name", "tilemap", "monster_groups"} or None.
     """
-    if AI_BACKEND == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
-        log.debug("[GEN] No ANTHROPIC_API_KEY set — skipping layout generation")
+    if (reason := _backend_unavailable()):
+        log.debug(f"[GEN] {reason} — skipping layout generation")
         return None
 
     available_tiles = available_tiles or []
@@ -1476,8 +1492,8 @@ async def generate_room(
         if progress:
             await progress(step, detail)
 
-    if AI_BACKEND == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
-        log.debug("[GEN] No ANTHROPIC_API_KEY set — skipping generation")
+    if (reason := _backend_unavailable()):
+        log.debug(f"[GEN] {reason} — skipping generation")
         return None
 
     if not rate_limiter.can_call():
@@ -1631,7 +1647,9 @@ async def generate_room(
 def init():
     """Load persisted usage data on startup."""
     usage_tracker.load()
-    log.server(f"[GEN] Backend: {AI_BACKEND}" + (" (Claude CLI — uses subscription)" if AI_BACKEND == "cli" else " (Anthropic API)"))
+    label = {"cli": "Claude CLI — uses subscription", "api": "Anthropic API"}.get(
+        AI_BACKEND, "generation disabled")
+    log.server(f"[GEN] Backend: {AI_BACKEND} ({label})")
 
 
 # ---------------------------------------------------------------------------

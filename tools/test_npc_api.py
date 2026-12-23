@@ -178,6 +178,18 @@ def test_tags_still_drive_the_game():
         assert calls == ["guards", "gift"]
 
 
+def test_startup_prepares_client():
+    """The client is built at startup; a missing key is logged, not raised."""
+    from server import npc_chat
+    with patch.object(npc_chat, "_api_client", None), patch.object(npc_chat.log, "debug") as log:
+        npc_chat.warmup_npc_model()
+        assert npc_chat._api_client is not None and not log.called
+        npc_chat._api_client = None
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}):
+            npc_chat.warmup_npc_model()
+        assert npc_chat._api_client is None and log.called
+
+
 def test_backend_selection():
     """NPC_BACKEND wins for NPC chat, falls back to AI_BACKEND, and never leaks into it."""
     code = ("from server import npc_chat, ai_generator; "
@@ -213,6 +225,7 @@ if __name__ == "__main__":
         test_long_chat_keeps_working,
         test_unusable_replies_use_static_dialog,
         test_tags_still_drive_the_game,
+        test_startup_prepares_client,
         test_backend_selection,
     ]
     print(f"Running {len(tests)} NPC API tests...\n")

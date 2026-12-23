@@ -90,6 +90,32 @@ def test_backend_defaults_to_cli():
 
 
 # ---------------------------------------------------------------------------
+# Test: content generation never uses the API unless AI_BACKEND is "api"
+# ---------------------------------------------------------------------------
+
+def test_generation_needs_explicit_api_backend():
+    """With a key present, AI_BACKEND=llamacpp must not reach the paid API."""
+    from server import ai_generator
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    async def generate():
+        assert await ai_generator.generate_room("fire", 5) is None
+        # Straight to the dispatcher, past generate_room's own check.
+        assert await ai_generator._call_ai("system", "user", lambda data: [], "test") is None
+
+    with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant-api03-FAKE-KEY-FOR-TESTING"}), \
+         patch.object(ai_generator, "AI_BACKEND", "llamacpp"), \
+         patch.object(ai_generator, "_call_api", AsyncMock()) as api, \
+         patch.object(ai_generator, "_call_cli", AsyncMock()) as cli:
+        asyncio.run(generate())
+
+    assert not api.called, "CRITICAL: AI_BACKEND=llamacpp sent content generation to the API!"
+    assert not cli.called, "AI_BACKEND=llamacpp sent content generation to the CLI"
+    print("  PASS: content generation needs AI_BACKEND=api to use the API")
+
+
+# ---------------------------------------------------------------------------
 # Test: .env file does not set AI_BACKEND=api
 # ---------------------------------------------------------------------------
 
@@ -138,6 +164,7 @@ if __name__ == "__main__":
         test_call_cli_strips_api_key,
         test_npc_cli_strips_api_key,
         test_backend_defaults_to_cli,
+        test_generation_needs_explicit_api_backend,
         test_env_file_no_api_backend,
         test_content_viewer_no_api_override,
     ]
