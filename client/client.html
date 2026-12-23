@@ -5,13 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Legends of Amara</title>
 <style>
+  @font-face { font-family: "Jersey 10"; src: url("/art/jersey10.woff2") format("woff2"); font-display: swap; }
+  @font-face {
+    font-family: "Jersey 10"; src: url("/art/jersey10-ext.woff2") format("woff2"); font-display: swap;
+    unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0;
+  }
+  :root {
+    --ink: #1c1230; --night: #231842; --panel: #2d2052; --line: #5b4a92;
+    --gold: #ffd76a; --gold-dark: #b9793a; --text: #ece4f6; --muted: #a294c4;
+    --ui: "Jersey 10", "Fira Mono", "Cascadia Code", "Consolas", monospace;
+  }
+
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
   body {
-    background: #0d1117;
-    color: #c9d1d9;
-    font-family: "Fira Mono", "Cascadia Code", "Consolas", monospace;
-    font-size: 15px;
+    background: #150d28;
+    color: var(--text);
+    font-family: var(--ui);
+    font-size: 20px;
     height: 100vh;
     display: flex;
     flex-direction: column;
@@ -23,7 +34,7 @@
   /* ---------- Login / Title screen ---------- */
   #login-screen {
     position: fixed; inset: 0;
-    background: #000;
+    background: #1b1440;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -32,18 +43,23 @@
   #login-screen.hidden { display: none; }
 
   #title-canvas {
+    border: none;
     image-rendering: pixelated;
     image-rendering: crisp-edges;
     max-width: 100vw;
     max-height: 100vh;
   }
 
+  /* Pixel frame: stepped corners from stacked hard shadows */
   .login-card {
     position: absolute;
-    background: #0d0d1a;
-    border: 2px solid #c89e1c;
-    border-radius: 2px;
-    padding: 1.8rem 2rem;
+    background: var(--panel);
+    box-shadow:
+      0 -3px 0 3px var(--gold-dark), 0 3px 0 3px var(--gold-dark), 3px 0 0 3px var(--gold-dark), -3px 0 0 3px var(--gold-dark),
+      0 -6px 0 3px var(--ink), 0 6px 0 3px var(--ink), 6px 0 0 3px var(--ink), -6px 0 0 3px var(--ink),
+      inset 0 3px 0 #46357c, inset 0 -3px 0 var(--night),
+      0 18px 0 3px rgba(20, 8, 40, .45);
+    padding: 1.4rem 1.6rem 1.5rem;
     width: 340px;
     max-width: 85vw;
     opacity: 0;
@@ -52,27 +68,46 @@
     pointer-events: none;
   }
   .login-card.hidden { display: none; }
+  /* Touch controls belong to the game, not the title and login screens */
+  body.mobile #login-screen:not(.hidden) ~ #joystick, body.mobile #login-screen:not(.hidden) ~ button { display: none !important; }
+  @media (max-height: 420px) {
+    .login-card { padding: .7rem 1.2rem .8rem; width: 420px; }
+    .login-card h1 { font-size: 1.7rem; }
+    .login-card p.subtitle { display: none; }
+    .login-card input { margin-bottom: .35rem; padding: .15rem .5rem; }
+  }
   .login-card.visible {
     opacity: 1;
     transform: translateY(0);
     pointer-events: auto;
   }
-  .login-card h1 { color: #e6b422; font-size: 1.4rem; margin-bottom: .2rem; text-align: center; }
-  .login-card p.subtitle { color: #7a7e88; font-size: .8rem; margin-bottom: 1.4rem; text-align: center; }
-  .login-card label { display: block; color: #8b949e; font-size: .8rem; margin-bottom: .3rem; }
+  .login-card h1 { color: var(--gold); font-size: 2.3rem; font-weight: 400; line-height: 1; text-align: center; text-shadow: 0 3px 0 var(--ink); }
+  .login-card p.subtitle { color: var(--muted); font-size: 1.15rem; margin: .1rem 0 .7rem; text-align: center; }
+  .login-card label { display: block; color: #cfc3ea; font-size: 1.15rem; margin-bottom: .15rem; }
   .login-card input {
-    width: 100%; padding: .5rem .7rem; margin-bottom: 1rem;
-    background: #08081a; border: 1px solid #30363d; border-radius: 2px;
-    color: #c9d1d9; font-family: inherit; font-size: .95rem;
+    width: 100%; padding: .35rem .6rem; margin-bottom: .8rem;
+    background: var(--night); border: 3px solid var(--line); border-radius: 0;
+    color: var(--text); font-family: inherit; font-size: 1.35rem;
   }
-  .login-card input:focus { outline: none; border-color: #e6b422; }
+  .login-card input::placeholder { color: #8475ab; }
+  .login-card input:focus { outline: none; border-color: var(--gold); }
   .login-card button {
-    width: 100%; padding: .6rem; background: #e6b422; color: #0d1117;
-    border: none; border-radius: 2px; font-family: inherit;
-    font-size: 1rem; font-weight: 700; cursor: pointer;
+    width: 100%; padding: .4rem; margin-top: .3rem; background: #e6a83a; color: #2b1a33;
+    border: 3px solid var(--ink); border-radius: 0; font-family: inherit;
+    font-size: 1.5rem; cursor: pointer;
+    box-shadow: inset 0 3px 0 #ffe38a, inset 0 -4px 0 #b9793a;
   }
-  .login-card button:hover { background: #d4a31c; }
-  #login-error { color: #f85149; font-size: .85rem; margin-bottom: .8rem; min-height: 1.2em; }
+  .login-card button:hover { background: #f3bb4e; }
+  .login-card button:focus-visible { outline: 3px solid #fff; }
+  .login-card button:active { box-shadow: inset 0 4px 0 #b9793a; }
+  #login-error { color: #ff8a8a; font-size: 1.15rem; margin-bottom: .4rem; text-align: center; }
+  #login-error:empty { display: none; }
+
+  /* Portrait phones: the scene melts into the backdrop instead of ending in a hard edge */
+  @media (max-aspect-ratio: 1/1) {
+    #login-screen { background: linear-gradient(#1b1440 50%, #16132c 50%); }
+    #title-canvas { -webkit-mask-image: linear-gradient(#000 96%, transparent); mask-image: linear-gradient(#000 96%, transparent); }
+  }
 
   /* ---------- Game screen ---------- */
   #game-screen { display: none; flex-direction: row; align-items: flex-start; justify-content: center; gap: 0; }
@@ -81,7 +116,7 @@
   #game-col { display: flex; flex-direction: column; align-items: center; }
 
   canvas {
-    border: 2px solid #30363d;
+    border: 3px solid var(--ink);
     image-rendering: pixelated;
     image-rendering: crisp-edges;
   }
@@ -279,42 +314,42 @@
   #chat-log {
     width: 720px;
     height: 120px;
-    background: #0d1117;
-    border: 2px solid #30363d;
+    background: var(--night);
+    border: 3px solid var(--ink);
     border-top: none;
     overflow-y: auto;
-    padding: 4px 8px;
-    font-size: .8rem;
-    color: #8b949e;
+    padding: 4px 10px;
+    font-size: 20px;
+    color: #d6cbe8;
     scrollbar-width: thin;
-    scrollbar-color: #30363d #0d1117;
+    scrollbar-color: var(--line) var(--night);
   }
-  #chat-log .chat-line { margin: 2px 0; line-height: 1.3; }
-  #chat-log .chat-name { color: #e6b422; font-weight: bold; }
-  #chat-log .chat-npc { color: #d2a8ff; }
-  #chat-log .chat-system { color: #484f58; font-style: italic; }
-  #chat-log .chat-item { color: #f0c040; font-style: italic; }
-  #chat-log .chat-boss { color: #f0c040; font-weight: bold; font-style: italic; }
+  #chat-log .chat-line { margin: 0; line-height: 1.1; }
+  #chat-log .chat-name { color: var(--gold); }
+  #chat-log .chat-npc { color: #d6a8ff; }
+  #chat-log .chat-system { color: var(--muted); }
+  #chat-log .chat-item, #chat-log .chat-boss { color: #ffd05a; }
 
   /* ---------- Chat bar ---------- */
   #chat-bar {
     display: flex;
     width: 720px;
-    background: #161b22;
-    border: 2px solid #30363d;
+    background: var(--panel);
+    border: 3px solid var(--ink);
     border-top: none;
   }
-  #chat-bar.focused { border-color: #e6b422; }
+  #chat-bar.focused { border-color: var(--gold); }
   #chat-input {
-    flex: 1; padding: .5rem .7rem;
+    flex: 1; padding: .2rem .5rem .25rem;
     background: transparent; border: none;
-    color: #c9d1d9; font-family: inherit; font-size: .9rem;
+    color: var(--text); font-family: inherit; font-size: 22px;
     outline: none;
   }
-  #chat-input::placeholder { color: #484f58; }
+  #chat-input::placeholder { color: var(--muted); }
+  #chat-bar:not(.focused) #chat-hint { visibility: hidden; }
   #chat-hint {
-    padding: .5rem .7rem;
-    color: #484f58; font-size: .8rem;
+    padding: .2rem .5rem;
+    color: var(--muted); font-size: 18px;
     align-self: center;
   }
 
@@ -326,6 +361,7 @@
     border: 2px solid #30363d;
     border-top: none;
     padding: 6px 8px;
+    font-family: "Fira Mono", "Cascadia Code", "Consolas", monospace;
     font-size: 12px;
     color: #8b949e;
   }
@@ -380,43 +416,15 @@
     user-select: none;
     -webkit-user-select: none;
   }
-  #joystick-base {
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    background:
-      radial-gradient(circle at 50% 50%, rgba(230,180,34,0.06) 0%, rgba(230,180,34,0.02) 55%, transparent 70%),
-      rgba(0,0,0,0.35);
-    border: 2px solid rgba(230,180,34,0.45);
-    box-shadow:
-      inset 0 0 18px rgba(230,180,34,0.18),
-      0 0 12px rgba(0,0,0,0.4);
-  }
-  #joystick-base::before,
-  #joystick-base::after {
-    content: "";
-    position: absolute;
-    border-radius: 50%;
-    border: 1px dashed rgba(230,180,34,0.22);
-    pointer-events: none;
-  }
-  #joystick-base::before { inset: 12%; }
-  #joystick-base::after  { inset: 30%; border-style: solid; border-color: rgba(230,180,34,0.15); }
+  #joystick-base, #joystick-knob { image-rendering: pixelated; image-rendering: crisp-edges; border: none; }
+  #joystick-base { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .72; }
   #joystick-knob {
     position: absolute;
-    width: 60px;
-    height: 60px;
+    width: 66px;
+    height: 66px;
     left: 50%;
     top: 50%;
-    margin: -30px 0 0 -30px;
-    border-radius: 50%;
-    background:
-      radial-gradient(circle at 35% 30%, rgba(255,220,120,0.9) 0%, rgba(230,180,34,0.85) 45%, rgba(140,100,10,0.9) 100%);
-    border: 2px solid rgba(255,230,150,0.75);
-    box-shadow:
-      0 4px 10px rgba(0,0,0,0.5),
-      inset 0 -6px 10px rgba(0,0,0,0.25),
-      0 0 14px rgba(230,180,34,0.35);
+    margin: -33px 0 0 -33px;
     transition: transform 0.12s ease-out;
     pointer-events: none;
   }
@@ -426,13 +434,13 @@
   #mobile-chat-btn, #mobile-sword-btn {
     display: none;
     position: fixed;
-    width: 50px;
-    height: 50px;
-    background: rgba(255,255,255,0.15);
-    border: 2px solid rgba(255,255,255,0.3);
-    border-radius: 50%;
-    font-size: 22px;
-    color: rgba(255,255,255,0.7);
+    width: 54px;
+    height: 54px;
+    background: rgba(45,32,82,0.82);
+    border: 3px solid var(--ink);
+    border-radius: 0;
+    box-shadow: inset 0 0 0 3px var(--gold-dark), inset 0 6px 0 rgba(255,255,255,.12);
+    padding: 0;
     z-index: 20;
     touch-action: none;
     user-select: none;
@@ -440,11 +448,12 @@
     cursor: pointer;
   }
   #mobile-chat-btn { bottom: 70px; right: 20px; }
-  #mobile-sword-btn { bottom: 130px; right: 20px; }
+  #mobile-sword-btn { bottom: 134px; right: 20px; }
   #mobile-sword-btn:active, #mobile-sword-btn.active {
-    background: rgba(230,180,34,0.4);
-    border-color: #e6b422;
+    background: rgba(230,168,58,0.75);
+    box-shadow: inset 0 0 0 3px var(--gold);
   }
+  #mobile-chat-btn canvas, #mobile-sword-btn canvas { border: none; width: 36px; height: 36px; pointer-events: none; }
 
   #debug-btn {
     position: fixed;
@@ -462,28 +471,23 @@
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
-    display: flex;
+    display: none;
     align-items: center;
     justify-content: center;
     padding: 0;
   }
+  body.debug #debug-btn { display: flex; }
 
   /* ---------- Mobile overrides ---------- */
+  /* Portrait: room log sits right above the canvas, controls get the bottom 180px */
+  body.mobile:not(.landscape) { padding-bottom: 180px; }
   body.mobile #chat-log {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    width: auto;
+    order: -1;
+    width: 100vw;
     height: 90px;
-    background: rgba(13,17,23,0.55);
     border: none;
-    border-bottom: 1px solid rgba(48,54,61,0.6);
-    font-size: 0.75rem;
-    color: #c9d1d9;
-    text-shadow: 0 0 3px #000, 0 1px 2px #000;
-    z-index: 15;
-    pointer-events: auto;
+    font-size: 18px;
+    color: var(--text);
   }
   body.mobile #joystick { display: block; }
   body.mobile #mobile-chat-btn, body.mobile #mobile-sword-btn { display: flex; align-items: center; justify-content: center; }
@@ -496,24 +500,30 @@
     left: 0;
     width: 100%;
     z-index: 30;
-    border: 2px solid #e6b422;
+    border: 3px solid var(--gold);
   }
 
   /* ---------- Mobile landscape: overlay controls on canvas corners ---------- */
   body.mobile.landscape #game-screen { height: 100vh; justify-content: center; }
-  body.mobile.landscape #mobile-chat-btn,
-  body.mobile.landscape #mobile-sword-btn {
-    background: rgba(255,255,255,0.1);
-    border-color: rgba(255,255,255,0.25);
+  /* Landscape: the log lives in the empty strip left of the canvas, or shrinks to two lines when there is none */
+  body.mobile.landscape #chat-log {
+    position: fixed; top: 0; left: 0; width: var(--side); height: calc(100vh - 156px);
+    background: none; font-size: 16px; z-index: 15; scrollbar-width: none;
   }
+  body.mobile.landscape.narrow #chat-log {
+    top: auto; bottom: 0; left: 160px; width: calc(100vw - 320px); height: 44px;
+    background: rgba(35,24,66,.72);
+  }
+  body.mobile.landscape #mobile-chat-btn,
+  body.mobile.landscape #mobile-sword-btn { opacity: .8; }
   body.mobile.landscape #joystick {
     bottom: 12px;
     left: 12px;
     width: 132px;
     height: 132px;
   }
-  body.mobile.landscape #mobile-sword-btn { bottom: 72px;  right: 12px; width: 56px; height: 56px; font-size: 24px; }
-  body.mobile.landscape #mobile-chat-btn  { bottom: 12px;  right: 12px; width: 48px; height: 48px; font-size: 22px; }
+  body.mobile.landscape #mobile-sword-btn { bottom: 72px;  right: 12px; width: 58px; height: 58px; }
+  body.mobile.landscape #mobile-chat-btn  { bottom: 12px;  right: 12px; width: 54px; height: 54px; }
   body.mobile.landscape #debug-btn        { bottom: 12px;  right: 76px; width: 32px; height: 32px; font-size: 16px; }
   body.mobile.landscape #chat-bar.focused { max-width: 600px; left: 50%; transform: translateX(-50%); }
 </style>
@@ -578,24 +588,27 @@
 
 <!-- Mobile controls -->
 <div id="joystick">
-  <div id="joystick-base"></div>
-  <div id="joystick-knob"></div>
+  <canvas id="joystick-base" width="50" height="50"></canvas>
+  <canvas id="joystick-knob" width="22" height="22"></canvas>
 </div>
-<button id="mobile-sword-btn">&#9876;</button>
-<button id="mobile-chat-btn">&#128172;</button>
+<button id="mobile-sword-btn" aria-label="Attack"><canvas width="12" height="12"></canvas></button>
+<button id="mobile-chat-btn" aria-label="Chat"><canvas width="12" height="12"></canvas></button>
 <button id="debug-btn">&pi;</button>
 
 <!-- Game scripts — load order matters -->
 <script src="game_state.js?v=3"></script>
 <script src="tweak.js?v=1"></script>
-<script src="title.js?v=1"></script>
-<script src="tiles.js?v=3"></script>
-<script src="sprite_data.js?v=3"></script>
-<script src="sprites.js?v=3"></script>
+<script src="art_data.js?v=1"></script>
+<script src="art.js?v=1"></script>
+<script src="scene.js?v=1"></script>
+<script src="title.js?v=2"></script>
+<script src="tiles.js?v=4"></script>
+<script src="sprite_data.js?v=4"></script>
+<script src="sprites.js?v=4"></script>
 <script src="music.js?v=9"></script>
-<script src="renderer.js?v=2"></script>
-<script src="fx.js?v=1"></script>
-<script src="net.js?v=7"></script>
+<script src="renderer.js?v=3"></script>
+<script src="fx.js?v=2"></script>
+<script src="net.js?v=8"></script>
 <script>
 // ---------------------------------------------------------------------------
 // Init — bind DOM refs and start game loop
@@ -609,6 +622,25 @@ if (G.ui.isMobile) {
   document.body.classList.add("mobile");
 }
 
+// Touch controls are painted from the sheets too
+ART.onReady(() => {
+  for (const [id, key] of [["mobile-sword-btn", "icon_sword"], ["mobile-chat-btn", "icon_chat"]]) {
+    const c = document.querySelector(`#${id} canvas`), e = ART_ATLAS[key];
+    c.width = e.w; c.height = e.h;
+    ART.draw(c.getContext("2d"), key, 0, 0, 0, 1);
+  }
+  const disc = (id, shade) => {
+    const c = document.getElementById(id), g = c.getContext("2d"), n = c.width;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const dx = (x + .5) / n * 2 - 1, dy = (y + .5) / n * 2 - 1, col = shade(Math.hypot(dx, dy), dx, dy, x, y);
+      if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); }
+    }
+  };
+  disc("joystick-base", (q, dx, dy) => q > 1 ? null : q > .94 ? "#1c1230" : q > .86 ? (dy < 0 ? "#e6a83a" : "#8a5236") : q > .82 ? "#1c1230"
+    : Math.max(Math.abs(dx), Math.abs(dy)) > .57 && Math.max(Math.abs(dx), Math.abs(dy)) < .77 && Math.min(Math.abs(dx), Math.abs(dy)) < .79 - Math.max(Math.abs(dx), Math.abs(dy)) ? "#e4dcf0" : "rgba(45,32,82,.75)");
+  disc("joystick-knob", (q, dx, dy) => q > 1 ? null : q > .87 ? "#1c1230" : Math.hypot(dx + .3, dy + .35) < .25 ? "#fff3c4" : dx + dy < -.45 ? "#ffd76a" : dx + dy < .55 ? "#e6a83a" : "#b9793a");
+});
+
 function scaleForMobile() {
   if (!G.ui.isMobile) return;
   const gameCanvas = document.getElementById("game");
@@ -616,13 +648,16 @@ function scaleForMobile() {
   document.body.classList.toggle("landscape", landscape);
   const vw = window.innerWidth;
   // Landscape overlays controls on canvas corners, so no vertical reserve.
-  // Portrait keeps controls below the canvas (180px reserve).
-  const vh = landscape ? window.innerHeight : window.innerHeight - 180;
+  // Portrait keeps the log (90px) above and the controls (180px) below the canvas.
+  const vh = landscape ? window.innerHeight : window.innerHeight - 270;
   const scaleX = vw / CW;
   const scaleY = vh / CH;
   const s = Math.min(scaleX, scaleY);
   gameCanvas.style.width = (CW * s) + "px";
   gameCanvas.style.height = (CH * s) + "px";
+  const side = Math.floor((vw - CW * s) / 2);
+  document.body.style.setProperty("--side", side + "px");
+  document.body.classList.toggle("narrow", landscape && side < 110);
 }
 
 if (G.ui.isMobile) {
@@ -1022,7 +1057,7 @@ function gameLoop(timestamp) {
     // Animation timer
     G.player.animTimer++;
     if (G.player.animTimer % 10 === 0) {
-      G.player.animFrame = (G.player.animFrame + 1) % 2;
+      G.player.animFrame = (G.player.animFrame + 1) % 4;
     }
 
     // Player state machine tick
@@ -1165,6 +1200,7 @@ function gameLoop(timestamp) {
             m.displayX = a.fromX + (a.toX - a.fromX) * progress;
             m.displayY = a.fromY + (a.toY - a.fromY) * progress;
             m.walkHop = progress >= 0.5 ? 1 : 0;
+            m.walkT = progress;
             break;
           }
           case "knockback": {
@@ -1188,7 +1224,7 @@ function gameLoop(timestamp) {
           if (a.type === "walk") { m.displayX = a.toX; m.displayY = a.toY; }
           if (a.type === "knockback") { m.displayX = a.toX; m.displayY = a.toY; }
           m.action = null;
-          m.walkHop = undefined;
+          m.walkHop = m.walkT = undefined;
         }
       } else {
         // No action: decay correction offset toward canonical position
@@ -1199,7 +1235,7 @@ function gameLoop(timestamp) {
         if (Math.abs(co.y) < 0.005) co.y = 0;
         m.displayX = m.x + co.x;
         m.displayY = m.y + co.y;
-        m.walkHop = undefined;
+        m.walkHop = m.walkT = undefined;
       }
       // Correction offset for walk actions (smooth visual transition)
       if (m.action && m.action.type === "walk") {
@@ -1217,6 +1253,7 @@ function gameLoop(timestamp) {
 
   // Render
   G.ui.ctx.clearRect(0, 0, CW, CH);
+  if (!ART.isReady()) return;  // sheets still loading (retried with backoff)
 
   if (renderConjuring(Date.now())) {
     // Conjuring animation is active — skip normal rendering
@@ -1232,6 +1269,9 @@ function gameLoop(timestamp) {
         tilemap: G.room.currentRoom.tilemap,
         exits: G.room.currentRoom.exits,
         biome: G.room.currentRoom.biome,
+        room_id: G.room.currentRoom.room_id,
+        dungeon_type: G.room.currentRoom.dungeon_type,
+        revealTilemap: G.room.revealTilemap,
         otherPlayers: G.room.otherPlayers,
         tombstones: G.room.tombstones,
         monsters: G.room.monsters,
@@ -1242,6 +1282,9 @@ function gameLoop(timestamp) {
       G.room.currentRoom.tilemap = sd.tilemap;
       G.room.currentRoom.exits = sd.exits;
       G.room.currentRoom.biome = sd.biome;
+      G.room.currentRoom.room_id = sd.room_id;
+      G.room.currentRoom.dungeon_type = sd.dungeon_type;
+      G.room.revealTilemap = null;  // belongs to the room we died in
       G.room.otherPlayers = sd.players;
       G.room.tombstones = sd.tombstones;
       G.room.monsters = sd.monsters;
@@ -1251,9 +1294,6 @@ function gameLoop(timestamp) {
     }
 
     renderRoom();
-    renderDrawMode();
-    renderRevealedTiles();
-    renderBrightTiles();
     renderWaterMist();
     renderWaterWalkEffect();
     renderCorpses();
@@ -1265,16 +1305,19 @@ function gameLoop(timestamp) {
     renderChargeTrails();
     renderPlayers();
     renderReviverGlow();
+    // Swings, shots and hits glow over the ambient light, but real darkness still hides them
+    if (!G.room.dark) renderDarkness();
     renderSlashArcs();
     renderProjectiles();
     renderMonsterAttackFlashes();
     renderParticles();
-    renderDarkness();
+    if (G.room.dark) renderDarkness();
     renderFloatingTexts();
     renderNpcListening();
-    renderNpcThinking();
     renderSpeechBubbles();
+    renderNpcThinking();
     renderItemPickups();
+    renderDrawMode();  // over the scenery, which would hide its grid
     renderUI();
     renderPlayerArrows();
     renderDamageVignette();
@@ -1291,6 +1334,9 @@ function gameLoop(timestamp) {
       G.room.currentRoom.tilemap = _savedRoom.tilemap;
       G.room.currentRoom.exits = _savedRoom.exits;
       G.room.currentRoom.biome = _savedRoom.biome;
+      G.room.currentRoom.room_id = _savedRoom.room_id;
+      G.room.currentRoom.dungeon_type = _savedRoom.dungeon_type;
+      G.room.revealTilemap = _savedRoom.revealTilemap;
       G.room.otherPlayers = _savedRoom.otherPlayers;
       G.room.tombstones = _savedRoom.tombstones;
       G.room.monsters = _savedRoom.monsters;

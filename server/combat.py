@@ -344,6 +344,12 @@ def _build_spectate_room_msg(room_id, target_name):
         "light_sources": room.get("light_sources", []),
     }
 
+    # Dungeon type picks the wall/floor art and ambient light on the client
+    from server.dungeons import get_dungeon_for_room
+    inst = get_dungeon_for_room(room_id)
+    if inst:
+        msg["dungeon_type"] = inst.dungeon_id
+
     # Include custom tile/sprite data so spectator can render
     custom_tiles = {}
     from server.dungeons import is_dungeon_room

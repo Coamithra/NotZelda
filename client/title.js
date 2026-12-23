@@ -1,14 +1,12 @@
-/* title.js — NES Zelda-style title screen for "Legends of Amara"
-   Renders at 240×176 virtual pixels, scaled 3× to 720×528 for authentic pixel art.
-   Inspired by Legend of Zelda (1986) and Zelda II: Adventure of Link. */
+// title.js — title screen for "Legends of Amara".
+// Painted at 240x176 art px and scaled 3x: a dusk lake, a far castle, and three
+// heroes at the sword in the stone. Static layers are painted once; only the
+// stars, clouds, water glints, sword and logo shimmer move.
 
 const TITLE = {
-  off: null,       // offscreen canvas (240×176)
+  off: null,       // offscreen canvas (240x176)
   oc: null,        // offscreen context
   phase: "title",  // "title" | "login" | "done"
-  stars: [],
-  cliffBlocksL: [],
-  cliffBlocksR: [],
   t0: 0,
   animId: null,
   titleMusic: null,
@@ -16,90 +14,15 @@ const TITLE = {
   loginFadeStart: 0,
   W: 240,
   H: 176,
+  HORIZON: 112,
 };
-
-// ---------------------------------------------------------------------------
-// Sword pixel art — each cell rendered at 2×2 for prominence
-// ---------------------------------------------------------------------------
-const SWORD_MAP = [
-  "   W   ",  // blade tip
-  "  WbW  ",
-  "  WBW  ",
-  "  WBW  ",
-  "  WBW  ",
-  "  WBW  ",
-  "  WBW  ",
-  "  WBW  ",
-  "  WBW  ",
-  "  WBW  ",
-  "  WBW  ",
-  " gGGGg ",  // crossguard
-  "  gGg  ",
-  "  HhH  ",  // handle
-  "  HhH  ",
-  "  HhH  ",
-  "  gPg  ",  // pommel
-  "   g   ",
-];
-const SWORD_COLORS = {
-  W: "#f0f0ff", b: "#d8d8f0", B: "#b8b8d8",
-  G: "#e6b422", g: "#c89e1c", P: "#d4a31c",
-  H: "#7b4e2c", h: "#5b3e1c",
-};
-const SWORD_PX = 2; // each sword pixel = 2×2 virtual pixels
-
-// ---------------------------------------------------------------------------
-// Cliff edge profiles — wider range, more dramatic cave shape
-// ---------------------------------------------------------------------------
-function leftEdge(y) {
-  const base = 68;
-  // Stronger bulge for wider opening in middle; pull back at top too
-  const topPull = y < 30 ? (30 - y) * 0.6 : 0;
-  const bulge = -32 * Math.sin(y / 176 * Math.PI);
-  const noise = Math.sin(y * 0.13) * 7 + Math.sin(y * 0.31 + 0.7) * 4;
-  return Math.max(6, base + bulge + noise - topPull);
-}
-function rightEdge(y) {
-  const base = 172;
-  const topPull = y < 30 ? (30 - y) * 0.6 : 0;
-  const bulge = 32 * Math.sin(y / 176 * Math.PI);
-  const noise = Math.sin(y * 0.13 + 2.1) * 7 + Math.sin(y * 0.31 + 1.3) * 4;
-  return Math.min(234, base + bulge + noise + topPull);
-}
-
-// Deterministic pseudo-random from seed
-function seeded(n) {
-  return ((Math.sin(n * 127.1 + 311.7) * 43758.5453) % 1 + 1) % 1;
-}
 
 // ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 TITLE.init = function () {
-  const off = document.createElement("canvas");
-  off.width = this.W;
-  off.height = this.H;
-  this.off = off;
-  this.oc = off.getContext("2d");
-
-  // Generate stars (only in open sky between cliffs)
-  for (let i = 0; i < 60; i++) {
-    const y = Math.floor(Math.random() * 115);
-    const lx = leftEdge(y);
-    const rx = rightEdge(y);
-    if (rx - lx < 25) continue;
-    this.stars.push({
-      x: lx + 6 + Math.floor(Math.random() * (rx - lx - 12)),
-      y: y,
-      speed: 0.4 + Math.random() * 2.5,
-      phase: Math.random() * Math.PI * 2,
-      bright: Math.random() < 0.18,
-    });
-  }
-
-  // Generate cliff blocks (brick pattern)
-  this._generateCliffs();
-
+  this.off = ART.makeCanvas(this.W, this.H);
+  this.oc = this.off.getContext("2d");
   this.t0 = performance.now();
   this._tick();
 
@@ -108,56 +31,160 @@ TITLE.init = function () {
 };
 
 // ---------------------------------------------------------------------------
-// Cliff generation — brick-laying pattern with mortar gaps
+// Pixel helpers
 // ---------------------------------------------------------------------------
-TITLE._generateCliffs = function () {
-  const BLOCK_H = 4;   // each stone row is 4px tall
-  const MORTAR = 1;     // 1px mortar between rows
-
-  // Left cliff
-  for (let row = 0; row < Math.ceil(176 / (BLOCK_H + MORTAR)); row++) {
-    const y = row * (BLOCK_H + MORTAR);
-    if (y >= 176) break;
-    const edge = leftEdge(y + BLOCK_H / 2);
-    const rowOffset = (row % 2) * 4; // stagger every other row
-    for (let x = rowOffset - 4; x < edge; x += 0) {
-      const w = 6 + Math.floor(seeded(row * 240 + x + 1) * 5); // 6-10px wide
-      const blockRight = Math.min(x + w, Math.ceil(edge));
-      if (blockRight <= x) { x += w + 1; continue; }
-      const distFromEdge = edge - (x + w / 2);
-      const baseShade = 32 + Math.floor(seeded(row * 100 + x * 7) * 22);
-      const edgeLight = distFromEdge < 6 ? 18 : (distFromEdge < 12 ? 8 : 0);
-      this.cliffBlocksL.push({
-        x: Math.max(0, x), y, w: blockRight - Math.max(0, x), h: BLOCK_H,
-        r: baseShade + edgeLight + 10,
-        g: baseShade + edgeLight + 4,
-        b: baseShade,
-      });
-      x += w + 1; // 1px mortar gap
-    }
+TITLE._layer = function (shade) {
+  const c = ART.makeCanvas(this.W, this.H), g = c.getContext("2d"), id = g.createImageData(this.W, this.H);
+  for (let y = 0; y < this.H; y++) for (let x = 0; x < this.W; x++) {
+    const p = shade(x, y);
+    if (!p) continue;
+    const n = parseInt(p.slice(1), 16), i = (y * this.W + x) * 4;
+    id.data[i] = n >> 16; id.data[i + 1] = n >> 8 & 255; id.data[i + 2] = n & 255; id.data[i + 3] = 255;
   }
+  g.putImageData(id, 0, 0);
+  return c;
+};
+TITLE._bayer = (x, y) => ([0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5][(y & 3) * 4 + (x & 3)] + .5) / 16 - .5;
+TITLE._ramp = function (colors, v, x, y) {   // ordered dither between neighbouring ramp steps
+  const f = Math.max(0, Math.min(.999, v)) * (colors.length - 1);
+  return colors[Math.min(colors.length - 1, Math.floor(f + .5 + this._bayer(x, y) * .8))];
+};
+TITLE._noise = function (x, y, s) {
+  const a = Math.floor(x), b = Math.floor(y), k = t => t * t * (3 - 2 * t), u = k(x - a), v = k(y - b), h = SCENE.hash;
+  return (h(a, b, s) * (1 - u) + h(a + 1, b, s) * u) * (1 - v) + (h(a, b + 1, s) * (1 - u) + h(a + 1, b + 1, s) * u) * v;
+};
 
-  // Right cliff
-  for (let row = 0; row < Math.ceil(176 / (BLOCK_H + MORTAR)); row++) {
-    const y = row * (BLOCK_H + MORTAR);
-    if (y >= 176) break;
-    const edge = rightEdge(y + BLOCK_H / 2);
-    const rowOffset = (row % 2) * 4;
-    for (let x = Math.floor(edge) + rowOffset % 3; x < 240; x += 0) {
-      const w = 6 + Math.floor(seeded(row * 250 + x * 3 + 1) * 5);
-      const blockEnd = Math.min(x + w, 240);
-      const distFromEdge = (x + w / 2) - edge;
-      const baseShade = 32 + Math.floor(seeded(row * 200 + x * 7) * 22);
-      const edgeLight = distFromEdge < 6 ? 18 : (distFromEdge < 12 ? 8 : 0);
-      this.cliffBlocksR.push({
-        x, y, w: blockEnd - x, h: BLOCK_H,
-        r: baseShade + edgeLight + 10,
-        g: baseShade + edgeLight + 4,
-        b: baseShade,
-      });
-      x += w + 1;
+// ---------------------------------------------------------------------------
+// Static layers (painted once, when the sheets are in)
+// ---------------------------------------------------------------------------
+const TITLE_SKY = ["#1b1440", "#2a1b56", "#43246b", "#65307a", "#8e3f82", "#b95583", "#dd7580", "#f39b7e", "#fcc389", "#ffe2a4"];
+const TITLE_SUN = { x: 158, y: 100, r: 15 };
+
+TITLE._paint = function () {
+  const HZ = this.HORIZON, W = this.W, n = (x, y, s) => this._noise(x, y, s), sun = TITLE_SUN;
+
+  this.sky = this._layer((x, y) => {
+    if (y > HZ + 2) return null;
+    const d = Math.hypot(x - sun.x, (y - sun.y) * 1.25);
+    if (d < sun.r) return this._ramp(["#fff6d0", "#ffeeb0", "#ffd98c"], (y - sun.y + sun.r) / (sun.r * 2), x, y);
+    const glow = Math.max(0, 1 - d / 95) * .2;
+    return this._ramp(TITLE_SKY, Math.pow(y / HZ, 1.15) * .9 + glow, x, y);
+  });
+
+  // Long low clouds, drawn on a wrapping strip so they can drift
+  this.clouds = this._layer((x, y) => {
+    if (y < 52 || y > 104) return null;
+    const wrap = s => { const k = x / W; return n(x / 30, y / 4.2, s) * (1 - k) + n((x - W) / 30, y / 4.2, s) * k; };
+    const v = wrap(31) * .75 + n(x / 9, y / 2.5, 33) * .25 - Math.abs(y - 80) / 90;
+    if (v < .5) return null;
+    const lit = Math.min(1, (v - .5) * 5) * .5 + (y - 52) / 104;
+    return this._ramp(["#a34f86", "#cf6b86", "#f09482", "#ffc795", "#ffe6b0"], lit, x, y);
+  });
+
+  const ridge = (x, seed, amp, step) => (n(x / step, 0, seed) * .7 + n(x / (step / 3), 0, seed + 1) * .3) * amp;
+  this.far = this._layer((x, y) => {
+    const top = 104 - ridge(x, 11, 34, 26) - 16 * Math.exp(-(((x - 62) / 26) ** 2));
+    if (y < top || y > HZ) return null;
+    // Broad facets: each ridge line wanders down from its peak and splits sun side from shade side
+    const X = x + (n(x / 5, y / 7, 16) - .5) * 7, slope = ridge(X + 5, 11, 34, 26) - ridge(X - 5, 11, 34, 26);
+    const snow = y < 80 + n(x / 3, 0, 14) * 10 - Math.abs(slope) * .6;
+    if (snow) return slope > 0 ? (slope > 5 ? "#e8a9ac" : "#f9cdb6") : slope < -5 ? "#b67aa2" : "#d596ac";
+    return this._ramp(["#a4588c", "#8a4c86", "#6f417e", "#5d3a78"], (y - top) / 40 + (slope > 0 ? 0 : .34) + n(x / 4, y / 5, 15) * .2, x, y);
+  });
+
+  // Nearer hills with the castle of Amara
+  const hill = x => 106 - ridge(x, 21, 12, 22) - 13 * Math.exp(-(((x - 216) / 26) ** 2)) - 5 * Math.exp(-(((x - 20) / 40) ** 2));
+  const tower = (x0, w, top, cone) => ({ x0, w, top, cone });
+  const towers = [tower(204, 6, 74, 8), tower(213, 9, 62, 12), tower(224, 6, 71, 9), tower(232, 5, 82, 6)];
+  this.near = this._layer((x, y) => {
+    const top = hill(x);
+    for (const t of towers) {
+      const mid = t.x0 + t.w / 2, dx = Math.abs(x + .5 - mid);
+      if (y < t.top && y >= t.top - t.cone && dx <= (y - t.top + t.cone + 1) / t.cone * (t.w / 2 + 1)) return x < mid ? "#e0637a" : "#7a2f62";
+      if (y >= t.top && y < top + 4 && x >= t.x0 && x < t.x0 + t.w) {
+        if ((y - t.top) % 9 === 4 && x === Math.floor(mid)) return "#ffe28a";
+        if (y === t.top) return "#8a5a94";
+        return x < t.x0 + 2 ? "#a86a92" : x < t.x0 + t.w - 2 ? "#6e4482" : "#4a2f68";
+      }
     }
+    if (x >= 204 && x < 237 && y >= 84 && y < top + 4) return y < 86 && (x >> 1) % 2 ? null : y < 87 ? "#7d5190" : "#553672";
+    if (y < top || y > HZ) return null;
+    if (y < top + 1.2) return "#8c4a80";
+    return this._ramp(["#5f3a78", "#4a2f6c", "#3a275f", "#2f2154"], (y - top) / 14 + n(x / 5, y / 3, 24) * .4 - .1, x, y);
+  });
+  // Tree line on the far shore
+  this.shore = this._layer((x, y) => {
+    const top = HZ - 2 - n(x / 3.5, 0, 41) * 6 - n(x / 14, 0, 42) * 3;
+    return y < top || y > HZ + 1 ? null : y < top + 1 ? "#4c2f66" : "#2a1c4c";
+  });
+
+  // Foreground knoll
+  const ground = this.ground = x => 141 - 9 * Math.exp(-(((x - 120) / 50) ** 2)) + (n(x / 9, 3, 51) - .5) * 3 + Math.pow(Math.abs(x - 120) / 120, 3) * -6;
+  const tex = ART.frameCanvas("tex_grass_forest", 0).getContext("2d").getImageData(0, 0, 64, 64).data;
+  this.land = this._layer((x, y) => {
+    const top = ground(x), d = y - top;
+    const blade = n(x / 1.3, 0, 52) * 3.4;
+    if (d < -blade) return null;
+    if (d < 0) return n(x / 2, 1, 53) > .5 ? "#6aa653" : "#4a8a4e";
+    const i = ((y & 63) * 64 + (x & 63)) * 4;
+    const path = Math.abs(x - 120 - Math.sin(y / 9) * 5) - (3 + (y - 140) * .42) + n(x / 3, y / 3, 54) * 3;
+    const k = Math.max(.42, 1.02 - d * .014) * (d < 3 ? 1.12 : 1);
+    let c = [tex[i], tex[i + 1], tex[i + 2]];
+    if (path < 0 && y > 143) { const q = n(x / 3, y / 2, 55); c = q > .6 ? [190, 146, 118] : q > .3 ? [166, 121, 104] : [141, 99, 94]; }
+    c = [c[0] * k * .92 + 14, c[1] * k * .74 + 8, c[2] * k * .86 + 30];
+    return "#" + c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+  });
+  // Scenery standing on it, painted at dusk
+  const props = ART.makeCanvas(this.W, this.H), g = props.getContext("2d");
+  const put = (key, i, x, y) => ART.draw(g, "obj_" + key, i, x, y - 16, 1);
+  const trees = [["pine", 0, 22, 134], ["tree_forest", 1, 38, 138], ["pine", 1, 196, 133], ["tree", 0, 178, 138], ["tree_forest", 0, 4, 140], ["pine", 0, 214, 139], ["tree", 1, 20, 148], ["tree_forest", 1, 202, 149], ["pine", 1, -4, 158], ["tree", 0, 222, 160], ["tree_forest", 0, 6, 172], ["pine", 0, 208, 176]];
+  for (const [k, i, x, y] of trees) put(k, i, x, y);
+  for (const [i, x, y] of [[0, 64, 158], [1, 156, 160], [2, 48, 170], [0, 178, 172], [3, 84, 172]]) put("flowers", i, x, y);
+  g.globalCompositeOperation = "source-atop";
+  g.fillStyle = "rgba(56,20,86,.34)"; g.fillRect(0, 0, this.W, this.H);
+  this.props = props;
+
+  this.stars = [];
+  for (let i = 0; i < 70; i++) this.stars.push({ x: Math.floor(SCENE.hash(i, 1, 60) * W), y: Math.floor(SCENE.hash(i, 2, 60) ** 1.6 * 74), p: SCENE.hash(i, 3, 60) * 6.3, s: .6 + SCENE.hash(i, 4, 60) * 1.8, big: i % 9 === 0 });
+  this.logo = null;
+};
+
+/** The logo is set in the UI font, thresholded to hard pixels, then given a gold gradient, rim and drop. */
+TITLE._buildLogo = function () {
+  const W = 200, H = 72, src = ART.makeCanvas(W, H), g = src.getContext("2d");
+  g.fillStyle = "#fff";
+  g.textAlign = "center";
+  g.textBaseline = "alphabetic";
+  // "LEGENDS OF" is lettered by hand; the big word is the UI font, stretched
+  const ABC = { L: ["##...", "##...", "##...", "##...", "##...", "##...", "##..#", "##..#", "#####"], E: ["#####", "##..#", "##...", "##.#.", "####.", "##.#.", "##...", "##..#", "#####"], G: [".####.", "##..##", "##....", "##....", "##.###", "##..##", "##..##", "##..##", ".####."], N: ["##..##", "###.##", "###.##", "######", "######", "##.###", "##.###", "##..##", "##..##"], D: ["#####.", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "#####."], S: [".####.", "##..##", "##....", "###...", ".####.", "...###", "....##", "##..##", ".####."], O: [".####.", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", ".####."], F: ["#####", "##..#", "##...", "##.#.", "####.", "##.#.", "##...", "##...", "##..."] };
+  const word = [..."LEGENDS OF"], wide = word.reduce((q, ch) => q + (ABC[ch] ? ABC[ch][0].length + 2 : 7), -2);
+  let lx = Math.round((W - wide) / 2);
+  for (const ch of word) {
+    if (ABC[ch]) ABC[ch].forEach((row, y) => [...row].forEach((q, x) => { if (q === "#") g.fillRect(lx + x, 4 + y, 1, 1); }));
+    lx += ABC[ch] ? ABC[ch][0].length + 2 : 7;
   }
+  g.save();
+  g.translate(W / 2, 58);
+  g.scale(1.25, 1);
+  g.font = `60px ${UI_FONT}`;
+  g.fillText("AMARA", 0, 0);
+  g.restore();
+  const a = g.getImageData(0, 0, W, H).data, on = (x, y) => x >= 0 && y >= 0 && x < W && y < H && a[(y * W + x) * 4 + 3] > 120;
+  const cv = ART.makeCanvas(W, H), o = cv.getContext("2d"), dot = (x, y, c) => { o.fillStyle = c; o.fillRect(x, y, 1, 1); };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const small = y < 18;
+    if (on(x, y)) {
+      const top = !on(x, y - 1), left = !on(x - 1, y), bottom = !on(x, y + 1), right = !on(x + 1, y);
+      if (small) dot(x, y, top ? "#fffbe6" : "#ffe08a");
+      else dot(x, y, top || left ? "#fff6c8" : bottom || right ? "#b45f2e" : this._ramp(["#ffe88a", "#ffd45c", "#f7b23f", "#e88b36", "#d06a34"], (y - 20) / 40, x, y));
+      continue;
+    }
+    let near = 0;
+    const R = small ? 1 : 2;
+    for (let j = -R - (small ? 1 : 3); j <= R; j++) for (let i = -R; i <= R; i++) if ((y + j < 18) === small && on(x + i, y + j)) near = Math.max(near, j >= -R ? 2 : 1);
+    if (near) dot(x, y, near === 2 ? "#3a1440" : "#1c0d30");
+  }
+  return cv;
 };
 
 // ---------------------------------------------------------------------------
@@ -165,556 +192,171 @@ TITLE._generateCliffs = function () {
 // ---------------------------------------------------------------------------
 TITLE._tick = function () {
   if (this.phase === "done") return;
-
-  const t = performance.now() - this.t0;
-  const c = this.oc;
-
-  // --- Sky ---
-  c.fillStyle = "#0a0a22";
-  c.fillRect(0, 0, this.W, this.H);
-
-  // Horizon glow — warm amber behind mountains
-  const grad = c.createLinearGradient(0, 75, 0, 135);
-  grad.addColorStop(0, "rgba(15, 12, 40, 0)");
-  grad.addColorStop(0.4, "rgba(30, 18, 45, 0.35)");
-  grad.addColorStop(0.7, "rgba(20, 14, 35, 0.6)");
-  grad.addColorStop(1, "rgba(8, 6, 20, 0.9)");
-  c.fillStyle = grad;
-  c.fillRect(0, 75, this.W, 60);
-
-  // Subtle warm glow at horizon center
-  const warmGrad = c.createRadialGradient(this.W / 2, 128, 5, this.W / 2, 128, 50);
-  warmGrad.addColorStop(0, "rgba(60, 35, 20, 0.25)");
-  warmGrad.addColorStop(1, "rgba(60, 35, 20, 0)");
-  c.fillStyle = warmGrad;
-  c.fillRect(60, 95, 120, 45);
-
-  // --- Stars ---
-  for (const s of this.stars) {
-    const alpha = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 0.001 * s.speed + s.phase));
-    if (s.bright) {
-      c.fillStyle = "rgba(200, 220, 255, " + alpha + ")";
-      c.fillRect(s.x, s.y, 1, 1);
-      c.fillStyle = "rgba(180, 200, 255, " + (alpha * 0.35) + ")";
-      c.fillRect(s.x + 1, s.y, 1, 1);
-      c.fillRect(s.x - 1, s.y, 1, 1);
-      c.fillRect(s.x, s.y + 1, 1, 1);
-      c.fillRect(s.x, s.y - 1, 1, 1);
-    } else {
-      c.fillStyle = "rgba(255, 255, 255, " + (alpha * 0.65) + ")";
-      c.fillRect(s.x, s.y, 1, 1);
-    }
-  }
-
-  // --- Distant mountains ---
-  this._drawMountains(c);
-
-  // --- Landscape (trees, hills) ---
-  this._drawLandscape(c);
-
-  // --- Cliffs (mortar bg first, then blocks) ---
-  // Mortar fill behind cliff areas
-  c.fillStyle = "#0e0e0c";
-  for (let y = 0; y < 176; y++) {
-    const le = leftEdge(y);
-    c.fillRect(0, y, Math.ceil(le), 1);
-    const re = rightEdge(y);
-    c.fillRect(Math.floor(re), y, 240 - Math.floor(re), 1);
-  }
-  // Stone blocks
-  for (const b of this.cliffBlocksL) {
-    c.fillStyle = "rgb(" + b.r + "," + b.g + "," + b.b + ")";
-    c.fillRect(b.x, b.y, b.w, b.h);
-  }
-  for (const b of this.cliffBlocksR) {
-    c.fillStyle = "rgb(" + b.r + "," + b.g + "," + b.b + ")";
-    c.fillRect(b.x, b.y, b.w, b.h);
-  }
-
-  // --- Bright edge stones (highlight along cliff boundary) ---
-  for (let y = 5; y < 170; y += 5) {
-    const le = Math.floor(leftEdge(y));
-    const re = Math.floor(rightEdge(y));
-    if (seeded(y * 17) > 0.5) {
-      c.fillStyle = "#4a4a40";
-      c.fillRect(le - 3, y, 3, 3);
-    }
-    if (seeded(y * 23) > 0.5) {
-      c.fillStyle = "#4a4a40";
-      c.fillRect(re, y, 3, 3);
-    }
-  }
-
-  // --- Stalactites hanging from upper cliff edges into cave opening ---
-  // Draw pointed rock formations at the cliff/sky boundary near the top
-  for (let sy = 2; sy < 20; sy += 4) {
-    const le = Math.floor(leftEdge(sy));
-    const re = Math.floor(rightEdge(sy));
-    // Left side stalactites — hanging from cliff edge into open sky
-    if (seeded(sy * 37) > 0.4) {
-      const sh = 4 + Math.floor(seeded(sy * 41) * 6);
-      c.fillStyle = "#38362e";
-      c.fillRect(le - 1, sy, 2, sh);
-      c.fillRect(le, sy + sh, 1, 2);
-      c.fillStyle = "#42403a";
-      c.fillRect(le - 1, sy, 1, sh);
-    }
-    // Right side stalactites
-    if (seeded(sy * 53) > 0.4) {
-      const sh = 4 + Math.floor(seeded(sy * 59) * 6);
-      c.fillStyle = "#38362e";
-      c.fillRect(re, sy, 2, sh);
-      c.fillRect(re, sy + sh, 1, 2);
-      c.fillStyle = "#42403a";
-      c.fillRect(re + 1, sy, 1, sh);
-    }
-  }
-
-  // --- Moss on cliff edges ---
-  for (let y = 40; y < 140; y += 3) {
-    if (seeded(y * 77 + 3) > 0.45) {
-      c.fillStyle = "#1a3e1a";
-      const le = Math.floor(leftEdge(y));
-      c.fillRect(le - 2, y, 4, 2);
-      c.fillStyle = "#0e2e0e";
-      c.fillRect(le - 1, y - 1, 2, 1);
-    }
-    if (seeded(y * 88 + 5) > 0.45) {
-      c.fillStyle = "#1a3e1a";
-      const re = Math.floor(rightEdge(y));
-      c.fillRect(re - 1, y, 4, 2);
-      c.fillStyle = "#0e2e0e";
-      c.fillRect(re, y - 1, 2, 1);
-    }
-  }
-
-  // --- Waterfall ---
-  this._drawWaterfall(c, t);
-
-  // --- Torch on right cliff (Zelda 1 homage) ---
-  this._drawTorch(c, t);
-
-  // --- Ground ---
-  this._drawGround(c);
-
-  // --- Sword ---
-  this._drawSword(c, t);
-
-  // --- Title frame ---
-  this._drawTitle(c, t);
-
-  // --- Scale up to display canvas ---
+  this.animId = requestAnimationFrame(() => this._tick());
   const dst = document.getElementById("title-canvas");
   if (!dst) return;
-  const dc = dst.getContext("2d");
+  const dc = dst.getContext("2d"), c = this.oc, t = performance.now() - this.t0, W = this.W, HZ = this.HORIZON;
+  if (!ART.isReady()) {
+    dc.fillStyle = "#1b1440";
+    dc.fillRect(0, 0, dst.width, dst.height);
+    return;
+  }
+  if (!this.sky) this._paint();
+
+  c.imageSmoothingEnabled = false;
+  c.drawImage(this.sky, 0, 0);
+  for (const s of this.stars) {
+    const a = Math.sin(t * .001 * s.s + s.p) * .5 + .5;
+    if (a < .25) continue;
+    c.globalAlpha = (1 - s.y / 80) * (a > .7 ? 1 : .6);
+    c.fillStyle = "#fff6dc";
+    c.fillRect(s.x, s.y, 1, 1);
+    if (s.big && a > .7) { c.globalAlpha *= .5; c.fillRect(s.x - 1, s.y, 3, 1); c.fillRect(s.x, s.y - 1, 1, 3); }
+  }
+  c.globalAlpha = 1;
+  const drift = Math.floor(t / 320) % W;
+  c.drawImage(this.clouds, drift, 0);
+  c.drawImage(this.clouds, drift - W, 0);
+  c.drawImage(this.far, 0, 0);
+  c.drawImage(this.near, 0, 0);
+  c.drawImage(this.shore, 0, 0);
+  this._drawLake(c, t);
+  c.drawImage(this.land, 0, 0);
+  c.drawImage(this.props, 0, 0);
+  this._drawSword(c, t);
+  this._drawHeroes(c, t);
+
+  // Fireflies
+  for (let i = 0; i < 9; i++) {
+    const x = 120 + Math.sin(t * .00021 * (i % 4 + 1) + i * 2.1) * (30 + i * 9), y = 146 + Math.sin(t * .0005 * (i % 3 + 1) + i * 1.3) * 16;
+    const a = Math.sin(t * .002 + i * 1.9);
+    if (a < 0) continue;
+    c.fillStyle = "#fff3a0"; c.fillRect(Math.round(x), Math.round(y), 1, 1);
+    c.globalAlpha = a * .4; c.fillStyle = "#ffd65c"; c.fillRect(Math.round(x) - 1, Math.round(y), 3, 1); c.fillRect(Math.round(x), Math.round(y) - 1, 1, 3); c.globalAlpha = 1;
+  }
+
+  if (this.phase === "title") this._drawTitle(c, t);   // the login card carries its own heading
+
   dc.imageSmoothingEnabled = false;
   dc.drawImage(this.off, 0, 0, dst.width, dst.height);
-
-  // --- Edge vignette ---
-  var vGrad = dc.createRadialGradient(dst.width / 2, dst.height / 2, dst.height * 0.4,
-                                       dst.width / 2, dst.height / 2, dst.height * 0.85);
-  vGrad.addColorStop(0, "rgba(0,0,0,0)");
-  vGrad.addColorStop(1, "rgba(0,0,0,0.25)");
-  dc.fillStyle = vGrad;
-  dc.fillRect(0, 0, dst.width, dst.height);
-
-  // --- Floating particles (fireflies) on full canvas ---
-  for (var i = 0; i < 6; i++) {
-    var px = 150 + Math.sin(t * 0.0003 * (i + 1) + i * 1.7) * 180;
-    var py = 180 + Math.sin(t * 0.0005 * (i + 1) + i * 2.3) * 100;
-    var pa = 0.15 + 0.25 * (0.5 + 0.5 * Math.sin(t * 0.0025 * (i + 1) + i));
-    dc.globalAlpha = pa;
-    dc.fillStyle = "#ccdd88";
-    dc.fillRect(px, py, 3, 3);
-    dc.globalAlpha = pa * 0.25;
-    dc.fillRect(px - 3, py - 3, 9, 9);
-    dc.globalAlpha = 1;
-  }
-
-  // --- Crisp text on full-size canvas ---
   this._drawText(dc, t);
 
-  // --- Dim overlay when login form is shown ---
+  // Dim overlay when login form is shown
   if (this.phase === "login" && this.loginFadeStart) {
-    const elapsed = performance.now() - this.loginFadeStart;
-    const alpha = Math.min(0.55, elapsed / 600 * 0.55);
-    dc.fillStyle = "rgba(0, 0, 0, " + alpha + ")";
+    const alpha = Math.min(0.5, (performance.now() - this.loginFadeStart) / 600 * 0.5);
+    dc.fillStyle = "rgba(24, 12, 48, " + alpha + ")";
     dc.fillRect(0, 0, dst.width, dst.height);
   }
-
-  this.animId = requestAnimationFrame(() => this._tick());
 };
 
 // ---------------------------------------------------------------------------
-// Scene elements
+// Moving parts
 // ---------------------------------------------------------------------------
-TITLE._drawMountains = function (c) {
-  // Mountain range — taller, more contrast
-  c.fillStyle = "#1c1c42";
-  c.beginPath();
-  c.moveTo(55, 132); c.lineTo(82, 88); c.lineTo(110, 132);
-  c.closePath(); c.fill();
-
-  c.fillStyle = "#18183e";
-  c.beginPath();
-  c.moveTo(90, 132); c.lineTo(120, 75); c.lineTo(155, 132);
-  c.closePath(); c.fill();
-
-  c.fillStyle = "#1e1e44";
-  c.beginPath();
-  c.moveTo(135, 132); c.lineTo(160, 92); c.lineTo(185, 132);
-  c.closePath(); c.fill();
-
-  // Snow caps
-  c.fillStyle = "#3a3a60";
-  c.beginPath(); c.moveTo(82, 88); c.lineTo(78, 95); c.lineTo(86, 95); c.closePath(); c.fill();
-  c.fillStyle = "#38385c";
-  c.beginPath(); c.moveTo(120, 75); c.lineTo(115, 84); c.lineTo(125, 84); c.closePath(); c.fill();
-  c.fillStyle = "#363658";
-  c.beginPath(); c.moveTo(160, 92); c.lineTo(157, 98); c.lineTo(163, 98); c.closePath(); c.fill();
-};
-
-TITLE._drawLandscape = function (c) {
-  // Far hills (behind trees)
-  c.fillStyle = "#0a1806";
-  c.beginPath();
-  c.moveTo(35, 135);
-  for (let x = 35; x <= 205; x++) {
-    const h = Math.sin(x * 0.03) * 5 + Math.sin(x * 0.08 + 1) * 3 + 2;
-    c.lineTo(x, 132 - h);
+TITLE._drawLake = function (c, t) {
+  const HZ = this.HORIZON, phase = Math.floor(t / 170);
+  if (!this._lake || this._lakePhase !== phase) {
+    this._lakePhase = phase;
+    this._lake = this._layer((x, y) => {
+      if (y <= HZ || y > 146) return null;
+      const d = y - HZ, wob = Math.round(Math.sin(y * 1.7 + phase * .5) * (1 + d * .08));
+      const band = this._noise((x + wob) / (6 + d * .7), y * .9 + phase * .035, 71);
+      const inSun = Math.abs(x + wob - TITLE_SUN.x) < TITLE_SUN.r * .8 + d * .2;
+      if (inSun && band > .4) return band > .62 ? "#fff0bc" : "#ffc98c";
+      if (band > .74) return "#f39b88";
+      return this._ramp(["#c4607f", "#93478a", "#653a84", "#46307a", "#34286a"], d / 34 + (band < .3 ? .16 : 0), x, y);
+    });
   }
-  c.lineTo(205, 135); c.closePath(); c.fill();
-
-  // Near hills (slightly brighter)
-  c.fillStyle = "#0e2208";
-  c.beginPath();
-  c.moveTo(40, 135);
-  for (let x = 40; x <= 200; x++) {
-    const h = Math.sin(x * 0.05 + 0.5) * 3.5 + Math.sin(x * 0.11) * 2;
-    c.lineTo(x, 133 - h);
-  }
-  c.lineTo(200, 135); c.closePath(); c.fill();
-
-  // Pine tree silhouettes — varied sizes and colors
-  const trees = [
-    { x: 60, h: 18, w: 8, dark: true },
-    { x: 73, h: 14, w: 7, dark: false },
-    { x: 85, h: 11, w: 6, dark: true },
-    { x: 96, h: 8, w: 5, dark: false },
-    { x: 148, h: 10, w: 5, dark: true },
-    { x: 158, h: 16, w: 7, dark: false },
-    { x: 170, h: 22, w: 10, dark: true },
-    { x: 184, h: 14, w: 7, dark: false },
-    { x: 194, h: 10, w: 6, dark: true },
-  ];
-  for (const tr of trees) {
-    const base = 133;
-    c.fillStyle = "#081408";
-    c.fillRect(tr.x, base - 3, 2, 4);
-    c.fillStyle = tr.dark ? "#0e2e0a" : "#14380e";
-    for (let layer = 0; layer < 3; layer++) {
-      const ly = base - 3 - layer * (tr.h / 3);
-      const lw = tr.w - layer * 2;
-      c.beginPath();
-      c.moveTo(tr.x + 1 - lw / 2, ly);
-      c.lineTo(tr.x + 1, ly - tr.h / 3 - 2);
-      c.lineTo(tr.x + 1 + lw / 2, ly);
-      c.closePath();
-      c.fill();
-    }
-  }
-};
-
-TITLE._drawWaterfall = function (c, t) {
-  const baseX = Math.floor(leftEdge(80)) - 3;
-  const startY = 55;
-  const endY = 130;
-  const offset = Math.floor(t * 0.008) % 4;
-  const WIDTH = 5;
-
-  // Water stream — muted blues
-  for (let y = startY; y < endY; y++) {
-    for (let dx = 0; dx < WIDTH; dx++) {
-      const stripe = (y + dx + offset) % 4;
-      const edge = dx === 0 || dx === WIDTH - 1;
-      if (edge) {
-        c.fillStyle = "#1e5588";
-      } else if (stripe === 0) c.fillStyle = "#6eaad8";
-      else if (stripe === 1) c.fillStyle = "#4488bb";
-      else if (stripe === 2) c.fillStyle = "#2a6699";
-      else c.fillStyle = "#5588aa";
-      c.fillRect(baseX + dx, y, 1, 1);
-    }
-  }
-
-  // White highlight streaks
-  const hlOffset = Math.floor(t * 0.012) % 6;
-  c.fillStyle = "#99bbdd";
-  for (let y = startY; y < endY; y += 7) {
-    const hy = y + hlOffset;
-    if (hy < endY) c.fillRect(baseX + 2, hy, 2, 1);
-  }
-
-  // Splash at bottom
-  const splash = Math.floor(t * 0.005) % 3;
-  c.fillStyle = "rgba(110, 170, 216, 0.6)";
-  c.fillRect(baseX - 1 - splash, endY, WIDTH + 2 + splash * 2, 1);
-  c.fillStyle = "rgba(80, 140, 200, 0.35)";
-  c.fillRect(baseX - 2 - splash, endY + 1, WIDTH + 4 + splash * 2, 1);
-};
-
-TITLE._drawTorch = function (c, t) {
-  // Torch mounted on right cliff wall — flickering fire
-  const re = Math.floor(rightEdge(85));
-  const tx = re + 2;  // on the cliff face
-  const ty = 80;
-
-  // Bracket/mount
-  c.fillStyle = "#5a4a2a";
-  c.fillRect(tx, ty + 6, 3, 8);
-  c.fillRect(tx - 1, ty + 6, 1, 2);
-
-  // Flame (flickering)
-  const flicker = Math.sin(t * 0.012) * 1.5 + Math.sin(t * 0.019) * 1;
-  const flicker2 = Math.sin(t * 0.015 + 1) * 1;
-
-  // Outer flame (orange)
-  c.fillStyle = "#cc6622";
-  c.fillRect(tx, ty + 2 + flicker2, 3, 4);
-  c.fillRect(tx + 1, ty + flicker, 1, 3);
-
-  // Inner flame (yellow)
-  c.fillStyle = "#eebb33";
-  c.fillRect(tx + 1, ty + 3 + flicker2, 1, 3);
-
-  // Core (white-hot)
-  c.fillStyle = "#ffee88";
-  c.fillRect(tx + 1, ty + 4 + flicker2, 1, 1);
-
-  // Glow around torch
-  c.globalAlpha = 0.06 + 0.03 * Math.sin(t * 0.008);
-  c.fillStyle = "#ff8844";
-  c.fillRect(tx - 6, ty - 4, 16, 20);
-  c.globalAlpha = 0.03 + 0.015 * Math.sin(t * 0.008);
-  c.fillRect(tx - 10, ty - 8, 24, 28);
-  c.globalAlpha = 1;
-};
-
-TITLE._drawGround = function (c) {
-  // Earth base — varied with patches
-  c.fillStyle = "#0e1e06";
-  c.fillRect(0, 133, this.W, 43);
-
-  // Darker subsoil
-  c.fillStyle = "#0a1604";
-  c.fillRect(0, 150, this.W, 26);
-
-  // Slightly lighter top-soil
-  c.fillStyle = "#122408";
-  c.fillRect(0, 133, this.W, 8);
-
-  // Earth texture — random patches
-  for (let i = 0; i < 30; i++) {
-    const px = Math.floor(seeded(i * 37) * this.W);
-    const py = 135 + Math.floor(seeded(i * 53) * 35);
-    const pw = 4 + Math.floor(seeded(i * 71) * 8);
-    c.fillStyle = seeded(i * 19) > 0.5 ? "#0c1a05" : "#101e08";
-    c.fillRect(px, py, pw, 2);
-  }
-
-  // Grass fringe — taller, varied, with highlights
-  const le = leftEdge(133);
-  const re = rightEdge(133);
-  for (let x = Math.floor(le) - 5; x < Math.ceil(re) + 5; x++) {
-    const h = 3 + Math.floor(Math.sin(x * 0.5) * 2 + Math.sin(x * 1.7) * 1.5);
-    const shade = seeded(x * 31);
-    c.fillStyle = shade > 0.6 ? "#246a18" : shade > 0.3 ? "#1a5212" : "#165010";
-    c.fillRect(x, 132 - h, 1, h + 2);
-    if (h > 3) {
-      c.fillStyle = "#2e7a1e";
-      c.fillRect(x, 132 - h, 1, 1);
-    }
-  }
-
-  // Small stones/pebbles on ground
-  c.fillStyle = "#1a2a10";
-  c.fillRect(85, 137, 3, 2);
-  c.fillRect(150, 139, 2, 2);
-  c.fillRect(98, 142, 2, 1);
-  c.fillRect(140, 136, 3, 2);
-  c.fillStyle = "#222e18";
-  c.fillRect(170, 141, 2, 2);
-  c.fillRect(72, 140, 3, 1);
-
-  // Dirt path — narrow, tapering down
-  for (let y = 135; y < 176; y++) {
-    const dist = y - 135;
-    const pw = 6 + Math.min(6, dist * 0.3);
-    const px = this.W / 2 - pw / 2;
-    c.fillStyle = "#161008";
-    c.fillRect(px, y, pw, 1);
-  }
+  c.drawImage(this._lake, 0, 0);
 };
 
 TITLE._drawSword = function (c, t) {
-  const sw = SWORD_MAP[0].length * SWORD_PX;
-  const sh = SWORD_MAP.length * SWORD_PX;
-  const sx = Math.floor(this.W / 2 - sw / 2);
-  const sy = 96;
-
-  // Light beam BEHIND sword — draw first
-  var glowAlpha = 0.035 + 0.02 * Math.sin(t * 0.002);
-  var cx = sx + sw / 2;
-  for (let gy = sy - 6; gy < sy + sh + 2; gy++) {
-    var dist = Math.abs(gy - (sy + sh / 2)) / (sh / 2 + 6);
-    var halfW = 2 + (1 - dist) * 5;
-    c.globalAlpha = glowAlpha * (1 - dist * 0.7);
-    c.fillStyle = "#9999dd";
-    c.fillRect(cx - halfW, gy, halfW * 2, 1);
-  }
-  c.globalAlpha = 1;
-
-  // Sword pixels on top of glow
-  for (let row = 0; row < SWORD_MAP.length; row++) {
-    const line = SWORD_MAP[row];
-    for (let col = 0; col < line.length; col++) {
-      const ch = line[col];
-      if (ch === " ") continue;
-      const color = SWORD_COLORS[ch];
-      if (!color) continue;
-      c.fillStyle = color;
-      c.fillRect(sx + col * SWORD_PX, sy + row * SWORD_PX, SWORD_PX, SWORD_PX);
+  const x = 120, y = Math.round(this.ground(120)), sw = ART_ATLAS.title_sword, st = ART_ATLAS.title_stone;
+  // Shaft of light, in stepped widths
+  const pulse = .5 + .5 * Math.sin(t * .0016);
+  c.globalCompositeOperation = "lighter";
+  for (const [w, a] of [[34, .05], [22, .07], [12, .09]]) {
+    c.fillStyle = `rgba(190,200,255,${a * (.7 + pulse * .5)})`;
+    for (let r = 74; r < y + 4; r += 2) {   // widens on its way down
+      const k = Math.round(w * (.45 + .55 * (r - 74) / (y - 70)) / 2);
+      c.fillRect(x - k, r, k * 2, 2);
     }
   }
-
-  // Gleam — white highlight traveling down blade
-  const cycle = 4000;
-  const progress = (t % cycle) / cycle;
-  if (progress < 0.12) {
-    const bladeRows = 11;
-    const gleamRow = Math.floor(progress / 0.12 * bladeRows);
-    c.fillStyle = "#ffffff";
-    c.fillRect(sx + 3 * SWORD_PX, sy + gleamRow * SWORD_PX, SWORD_PX, SWORD_PX);
-    if (gleamRow > 0) {
-      c.fillStyle = "rgba(255, 255, 255, 0.5)";
-      c.fillRect(sx + 3 * SWORD_PX, sy + (gleamRow - 1) * SWORD_PX, SWORD_PX, SWORD_PX);
-    }
+  c.globalCompositeOperation = "source-over";
+  const base = y + 13, sy = base - st.h - sw.h + 9;
+  ART.draw(c, "title_sword", 0, x - 7, sy, 1);
+  ART.draw(c, "title_stone", 0, x - 23, base - st.h, 1);
+  // Gleam running down the blade
+  const p = (t % 4200) / 4200;
+  if (p < .14) {
+    const gy = sy + 11 + Math.floor(p / .14 * 17);
+    c.fillStyle = "#ffffff"; c.fillRect(x - 2, gy, 4, 2);
   }
+  const k = Math.floor(t / 130) % 24;
+  if (k < 3) ART.draw(c, "sparkle", k, x - 3, sy - 1, 1);
+};
 
-  // Grass tufts around sword base
-  c.fillStyle = "#14480e";
-  c.fillRect(sx - 4, sy + sh - 2, sw + 8, 4);
-  c.fillStyle = "#1e5a14";
-  c.fillRect(sx - 2, sy + sh - 4, 3, 3);
-  c.fillRect(sx + sw - 1, sy + sh - 4, 3, 3);
-  c.fillStyle = "#16500e";
-  c.fillRect(sx - 6, sy + sh, sw + 12, 3);
+/** A player frame with different hair, so the three heroes read as three people. */
+TITLE._hero = function (key, hair) {
+  return ART.cached(`hero#${key}#${hair}`, () => {
+    const src = ART.frameCanvas(key, 0), c = ART.makeCanvas(src.width, src.height), g = c.getContext("2d");
+    g.drawImage(src, 0, 0);
+    const id = g.getImageData(0, 0, c.width, c.height), d = id.data, to = hair.split(" ").map(h => parseInt(h, 16));
+    const from = [0x5c3027, 0x8a5230, 0xb87842];   // dark, mid, light brown of the player sheet
+    for (let i = 0; i < d.length; i += 4) {
+      const k = from.indexOf(d[i] << 16 | d[i + 1] << 8 | d[i + 2]);
+      if (k >= 0 && i / 4 / c.width < 17) { d[i] = to[k] >> 16; d[i + 1] = to[k] >> 8 & 255; d[i + 2] = to[k] & 255; }
+    }
+    g.putImageData(id, 0, 0);
+    return c;
+  });
+};
+
+TITLE._drawHeroes = function (c, t) {
+  const y = Math.round(this.ground(120));
+  const heroes = [[0, 76, y + 13, "up", "5c3027 8a5230 b87842"], [1, 148, y + 12, "up", "a8743a dba648 f7d67c"], [2, 60, y + 2, "right", "2a1f3e 40305a 5e4a7c"]];
+  heroes.forEach(([color, x, hy, dir, hair], i) => {
+    ART.draw(c, "shadow", 1, x, hy + 11, 1);
+    const key = `player${color}_${dir}`, e = ART_ATLAS[key];
+    c.drawImage(this._hero(key, hair), x + (e.ax || 0), hy + (e.ay || 0) - (Math.sin(t * .002 + i * 2) > .8 ? 1 : 0));
+  });
 };
 
 TITLE._drawTitle = function (c, t) {
-  const fx = 62, fy = 12;
-  const fw = 116, fh = 48;
-
-  // Outer border (dark gold)
-  c.fillStyle = "#7a5a10";
-  c.fillRect(fx, fy, fw, fh);
-
-  // Inner dark fill
-  c.fillStyle = "#08081a";
-  c.fillRect(fx + 2, fy + 2, fw - 4, fh - 4);
-
-  // Gold border
-  c.fillStyle = "#e6b422";
-  c.fillRect(fx + 2, fy + 2, fw - 4, 1);
-  c.fillRect(fx + 2, fy + fh - 3, fw - 4, 1);
-  c.fillRect(fx + 2, fy + 3, 1, fh - 6);
-  c.fillRect(fx + fw - 3, fy + 3, 1, fh - 6);
-
-  // Second inner border
-  c.fillStyle = "#c89e1c";
-  c.fillRect(fx + 4, fy + 4, fw - 8, 1);
-  c.fillRect(fx + 4, fy + fh - 5, fw - 8, 1);
-  c.fillRect(fx + 4, fy + 5, 1, fh - 10);
-  c.fillRect(fx + fw - 5, fy + 5, 1, fh - 10);
-
-  // Green vine decorations
-  c.fillStyle = "#2a8a2a";
-  for (let x = fx + 7; x < fx + fw - 7; x += 4) {
-    c.fillRect(x, fy, 2, 1);
-    if ((x - fx) % 8 < 4) c.fillRect(x + 1, fy - 1, 1, 1);
-    c.fillRect(x, fy + fh - 1, 2, 1);
-    if ((x - fx) % 8 >= 4) c.fillRect(x, fy + fh, 1, 1);
+  // The font may land after the art; rebuild once it does
+  const fontReady = !document.fonts || document.fonts.check(`20px "Jersey 10"`);
+  if (!this.logo || (fontReady && !this._logoFinal)) { this.logo = this._buildLogo(); this._logoFinal = fontReady; }
+  const x = this.W / 2 - this.logo.width / 2, y = 8;
+  c.drawImage(this.logo, x, y);
+  // Shine sweeping across the letters
+  const p = (t % 5200) / 5200;
+  if (p < .22) {
+    if (!this._shine) this._shine = ART.makeCanvas(this.logo.width, this.logo.height);
+    const g = this._shine.getContext("2d");
+    g.globalCompositeOperation = "source-over";
+    g.clearRect(0, 0, this._shine.width, this._shine.height);
+    g.drawImage(this.logo, 0, 0);
+    g.globalCompositeOperation = "source-in";
+    g.fillStyle = "rgba(255,255,240,.75)";
+    const sx = Math.floor(p / .22 * (this.logo.width + 60)) - 40;
+    g.beginPath(); g.moveTo(sx + 24, 0); g.lineTo(sx + 34, 0); g.lineTo(sx + 10, 72); g.lineTo(sx, 72); g.closePath(); g.fill();
+    c.globalAlpha = .55; c.drawImage(this._shine, x, y); c.globalAlpha = 1;
   }
-  c.fillStyle = "#1e7a1e";
-  for (let y = fy + 6; y < fy + fh - 6; y += 5) {
-    c.fillRect(fx, y, 1, 2);
-    c.fillRect(fx + fw - 1, y, 1, 2);
-  }
-
-  // Corner diamonds
-  c.fillStyle = "#ffd700";
-  const corners = [
-    [fx + 4, fy + 4], [fx + fw - 7, fy + 4],
-    [fx + 4, fy + fh - 7], [fx + fw - 7, fy + fh - 7],
-  ];
-  for (const [cx, cy] of corners) {
-    c.fillRect(cx + 1, cy, 1, 1);
-    c.fillRect(cx, cy + 1, 3, 1);
-    c.fillRect(cx + 1, cy + 2, 1, 1);
-  }
-
-  // Golden glow around frame — pulsing aura
-  var glowAlpha = 0.12 + 0.06 * Math.sin(t * 0.0015);
-  c.globalAlpha = glowAlpha;
-  c.fillStyle = "#e6b422";
-  c.fillRect(fx - 4, fy - 4, fw + 8, fh + 8);
-  c.globalAlpha = glowAlpha * 0.5;
-  c.fillRect(fx - 6, fy - 6, fw + 12, fh + 12);
-  c.globalAlpha = 1;
-
-  // Text is rendered later on the full-size canvas for crisp rendering
-  // (see _drawTitleText)
 };
 
-// Title text + subtitle + PRESS ENTER — rendered on full-size canvas for crispness
 TITLE._drawText = function (dc, t) {
-  // Scale factor from virtual to display
-  const S = 3;
-  const fx = 62, fy = 12, fw = 116, fh = 48;
-
+  const S = 3, mid = this.W / 2 * S;
   dc.textAlign = "center";
   dc.textBaseline = "middle";
-
-  // "LEGENDS OF" — shadow then gold
-  dc.fillStyle = "#6b4a0e";
-  dc.font = "bold 24px monospace";
-  dc.fillText("LEGENDS OF", (fx + fw / 2) * S + S, (fy + 17) * S + S);
-  dc.fillStyle = "#d4a31c";
-  dc.fillText("LEGENDS OF", (fx + fw / 2) * S, (fy + 17) * S);
-
-  // "AMARA" — large, shimmering gold
-  var shimmer = 0.5 + 0.5 * Math.sin(t * 0.002);
-  var gold = Math.floor(215 + shimmer * 40);
-  dc.fillStyle = "#5a3a08";
-  dc.font = "bold 54px monospace";
-  dc.fillText("AMARA", (fx + fw / 2) * S + S, (fy + 31) * S + S);
-  dc.fillStyle = "rgb(" + gold + "," + Math.floor(gold * 0.72) + "," + Math.floor(30 + shimmer * 10) + ")";
-  dc.fillText("AMARA", (fx + fw / 2) * S, (fy + 31) * S);
-
-  // Subtitle
-  dc.fillStyle = "#9098a8";
-  dc.font = "18px monospace";
-  dc.fillText("A Multiplayer Adventure", this.W / 2 * S, (fy + fh + 9) * S);
-
-  // "PRESS ENTER" / "TAP TO START"
-  if (this.phase === "title") {
-    var pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 0.005));
-    dc.globalAlpha = pulse;
-    dc.fillStyle = "#ffffff";
-    dc.font = "bold 24px monospace";
-    var isMobile = typeof G !== "undefined" && G.ui.isMobile;
-    dc.fillText(isMobile ? "- TAP TO START -" : "- PRESS ENTER -", this.W / 2 * S, 166 * S);
-    dc.globalAlpha = 1;
+  if (this.phase !== "title") return;
+  dc.font = `18px ${UI_FONT}`;
+  dc.fillStyle = "rgba(255,255,255,.45)";
+  dc.fillText("v0.7", this.W * S - 24, this.H * S - 14);
+  dc.font = `30px ${UI_FONT}`;
+  ART.outlined(dc, "A Multiplayer Adventure", mid, 78 * S, "#ffe9d0", "#3a1440", 7);
+  if (Math.sin(t * .005) > -.55) {
+    dc.font = `39px ${UI_FONT}`;
+    const mobile = typeof G !== "undefined" && G.ui.isMobile;
+    ART.outlined(dc, mobile ? "Tap to start" : "Press Enter", mid, 167 * S, "#ffffff", "#2a1040", 8);
   }
 };
 
