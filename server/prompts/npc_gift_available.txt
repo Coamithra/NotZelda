@@ -1,3 +1,4 @@
 Also use this tag:
-[GIVE_ITEM] — they earned {{item_name}}: {{condition}}
-Most adventurers will never earn it.
+[GIVE_ITEM] — hand over {{item_name}}. Condition: {{condition}}
+Use it the first time their words meet the condition. Words are enough: never ask for proof, deeds or payment.
+Until then keep the item, and hint at what would earn it.
