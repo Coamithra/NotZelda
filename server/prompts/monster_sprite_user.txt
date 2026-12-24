@@ -1,6 +1,6 @@
-Create a pixel sprite for the monster "{{kind}}".
+Sculpt the monster "{{kind}}".
 {{tags_line}}
 {{attacks_line}}
 Theme: {{theme}}
 
-Design an animated sprite that visually fits this monster's concept.
+First decide its silhouette and which 2-3 features make it recognisable, then return the recipe.

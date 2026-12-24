@@ -22,6 +22,7 @@ import re as _re
 from collections import deque
 from server.constants import ROOM_COLS, ROOM_ROWS, ALL_DOORWAY_TILES, bfs_reachable, DEBUG_MODE
 from server import log
+from server.validation import validate_sculpt_sprite
 from pathlib import Path
 from dataclasses import dataclass, field
 
@@ -322,60 +323,13 @@ def validate_monster_design(monster: dict, index: int = 0) -> list[str]:
 
 
 def validate_monster_sprite(sprite_data: dict) -> list[str]:
-    """Validate a sprite-only response: {"sprite": {colors, frames}, "death_sprite"?: {...}}. Returns errors."""
-    errors = []
-
+    """Validate a sprite-only response: {"sprite": {"style": "sculpt", ...}}. Returns errors."""
     sprite = sprite_data.get("sprite")
     if not isinstance(sprite, dict):
         return ["sprite must be a dict"]
-
-    colors = sprite.get("colors")
-    if not isinstance(colors, dict):
-        errors.append("sprite.colors must be a dict")
-    else:
-        for k, v in colors.items():
-            if not _is_hex_color(v):
-                errors.append(f"sprite.colors.{k} invalid: {v!r}")
-
-    frames = sprite.get("frames")
-    if not isinstance(frames, list) or len(frames) < 1:
-        errors.append("sprite.frames must be non-empty")
-    else:
-        for fi, frame in enumerate(frames):
-            if not isinstance(frame, list):
-                continue
-            for li, layer in enumerate(frame):
-                if not isinstance(layer, list) or len(layer) != 5:
-                    errors.append(f"sprite.frames[{fi}][{li}] must be [colorKey, x, y, w, h]")
-                    continue
-                _, x, y, w, h = layer
-                if not all(isinstance(v, (int, float)) for v in (x, y, w, h)):
-                    errors.append(f"sprite.frames[{fi}][{li}] coords must be numbers")
-                elif x < 0 or y < 0 or x + w > 16 or y + h > 16:
-                    errors.append(f"sprite.frames[{fi}][{li}] out of 16x16 bounds")
-
-    # death_sprite is optional — validate if present but don't fail the whole
-    # sprite if it's malformed (we have a generic fallback)
-    death_sprite = sprite_data.get("death_sprite")
-    if death_sprite is not None:
-        if not isinstance(death_sprite, dict):
-            log.server("[VALIDATE] death_sprite not a dict, ignoring")
-            del sprite_data["death_sprite"]
-        else:
-            dcolors = death_sprite.get("colors")
-            dframes = death_sprite.get("frames")
-            if not isinstance(dcolors, dict) or not isinstance(dframes, list) or len(dframes) < 1:
-                log.server("[VALIDATE] death_sprite malformed, ignoring")
-                del sprite_data["death_sprite"]
-            else:
-                # Validate color hex values
-                for k, v in list(dcolors.items()):
-                    if not _is_hex_color(v):
-                        log.server(f"[VALIDATE] death_sprite.colors.{k} invalid: {v!r}, ignoring death_sprite")
-                        del sprite_data["death_sprite"]
-                        break
-
-    return errors
+    if sprite.get("style") != "sculpt":
+        return ['sprite.style must be "sculpt"']
+    return validate_sculpt_sprite(sprite)
 
 
 def validate_monster_behavior(behavior: dict) -> list[str]:
@@ -921,8 +875,9 @@ def _get_client():
     return _client
 
 
-async def _call_cli(system_prompt: str, user_prompt: str) -> tuple[str, int, int]:
-    """Call the local Claude CLI. Returns (response_text, input_tokens, output_tokens)."""
+async def _call_cli(system_prompt: str, user_prompt: str, effort: str | None = None) -> tuple[str, int, int]:
+    """Call the local Claude CLI, at the CLI's default effort unless given.
+    Returns (response_text, input_tokens, output_tokens)."""
     import subprocess
 
     combined_prompt = f"{system_prompt}\n\nUser: {user_prompt}"
@@ -935,7 +890,8 @@ async def _call_cli(system_prompt: str, user_prompt: str) -> tuple[str, int, int
         asyncio.get_running_loop().run_in_executor(
             None,
             lambda: subprocess.run(
-                ["claude", "-p", combined_prompt, "--output-format", "json", "--model", ANTHROPIC_MODEL],
+                ["claude", "-p", combined_prompt, "--output-format", "json", "--model", ANTHROPIC_MODEL,
+                 *(["--effort", effort] if effort else [])],
                 capture_output=True, text=True, timeout=int(CLI_TIMEOUT),
                 env=env,
             )
@@ -1014,6 +970,7 @@ async def _call_ai(
     patch_fn=None,
     label: str = "ai_call",
     max_retries: int = MAX_RETRIES,
+    effort: str | None = None,
 ) -> dict | None:
     """Make an AI call, parse JSON, validate, retry on failure.
 
@@ -1024,6 +981,7 @@ async def _call_ai(
         patch_fn: optional callable(data) -> list[str] of patch descriptions.
         label: label for debug output files.
         max_retries: number of retries on validation failure.
+        effort: Claude CLI effort level; None keeps the default. The API backend ignores it.
 
     Returns the validated dict, or None on failure.
     """
@@ -1051,7 +1009,7 @@ async def _call_ai(
 
             cache_write_tokens = cache_read_tokens = 0
             if AI_BACKEND == "cli":
-                raw_text, input_tokens, output_tokens = await _call_cli(system_prompt, prompt)
+                raw_text, input_tokens, output_tokens = await _call_cli(system_prompt, prompt, effort)
             elif AI_BACKEND == "api":
                 raw_text, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens = await _call_api(system_prompt, prompt)
             else:
@@ -1197,7 +1155,7 @@ async def generate_monster_sprite(
 ) -> dict | None:
     """Generate a sprite for a monster, given its design context.
 
-    Returns: {"sprite": {"colors": {...}, "frames": [...]}} or None.
+    Returns: {"sprite": <sculpt recipe, see client/sculpt.js>} or None.
     """
     if (reason := _backend_unavailable()):
         log.debug(f"[GEN] {reason} — skipping monster sprite generation")
@@ -1210,6 +1168,7 @@ async def generate_monster_sprite(
         user_prompt=prompt,
         validate_fn=lambda d: validate_monster_sprite(d),
         label=f"monster_sprite({kind})",
+        effort="low",  # the renderer does the shading; more thinking only made it slower
     )
 
 
@@ -1546,9 +1505,6 @@ async def generate_room(
         )
         if sprite_data and isinstance(sprite_data.get("sprite"), dict):
             design["sprite"] = sprite_data["sprite"]
-            if isinstance(sprite_data.get("death_sprite"), dict):
-                design["death_sprite"] = sprite_data["death_sprite"]
-                log.server(f"[GEN] Death sprite included for {design['kind']}")
         else:
             log.debug(f"[GEN] Sprite generation failed for {design['kind']}, skipping monster")
             continue
