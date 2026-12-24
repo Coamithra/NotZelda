@@ -352,6 +352,7 @@ STATIC_FILES = {
     # Sprite sheets, atlas and scene painter (see tools/art/)
     "/art_data.js": ("client/art_data.js", "application/javascript; charset=utf-8"),
     "/art.js":      ("client/art.js",      "application/javascript; charset=utf-8"),
+    "/sculpt.js":   ("client/sculpt.js",   "application/javascript; charset=utf-8"),
     "/scene.js":    ("client/scene.js",    "application/javascript; charset=utf-8"),
     "/art/characters.png": ("client/art/characters.png", "image/png"),
     "/art/monsters.png":   ("client/art/monsters.png",   "image/png"),

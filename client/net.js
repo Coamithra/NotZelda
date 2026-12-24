@@ -816,7 +816,9 @@ function handleMessage(msg) {
         _mkList.splice(idx, 1);
         // Juice: death particles in monster's sprite colors
         const monSprite = customMonsterSprites[mon.kind];
-        const deathColors = monSprite && monSprite.colors
+        const deathColors = isSculpted(monSprite)
+          ? Object.values(monSprite.ramps).flatMap(r => r.slice(1, 4)).slice(0, 4)
+          : monSprite && monSprite.colors
           ? Object.values(monSprite.colors).slice(0, 4)
           : ["#888", "#666", "#aaa"];
         const cx = msg.x * TS + (mon.width || 1) * TS / 2;

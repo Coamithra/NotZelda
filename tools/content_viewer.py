@@ -641,6 +641,7 @@ STATIC_FILES = {
     "/sprite_data.js": ("client/sprite_data.js", "application/javascript"),
     "/art_data.js": ("client/art_data.js", "application/javascript"),
     "/art.js": ("client/art.js", "application/javascript"),
+    "/sculpt.js": ("client/sculpt.js", "application/javascript"),
     "/scene.js": ("client/scene.js", "application/javascript"),
     "/art/characters.png": ("client/art/characters.png", "image/png"),
     "/art/monsters.png": ("client/art/monsters.png", "image/png"),

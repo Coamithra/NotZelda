@@ -28,13 +28,102 @@ def _is_hex_color(s) -> bool:
     return isinstance(s, str) and bool(_HEX_COLOR_RE.match(s))
 
 
+def validate_sculpt_sprite(sprite: dict) -> list[str]:
+    """Validate a sculpted sprite recipe (drawn by client/sculpt.js). Returns errors."""
+    errors = []
+
+    def number(where, obj, key, low, high, required=False):
+        v = obj.get(key)
+        if v is None and not required:
+            return
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
+            errors.append(f"{where}.{key} must be a number from {low} to {high}")
+
+    if not _is_hex_color(sprite.get("ink")):
+        errors.append("sprite.ink must be #RRGGBB")
+    if sprite.get("faces") not in ("front", "right"):
+        errors.append('sprite.faces must be "front" or "right"')
+
+    ramps = sprite.get("ramps")
+    if not isinstance(ramps, dict) or not 1 <= len(ramps) <= 6:
+        errors.append("sprite.ramps must hold 1-6 ramps")
+        ramps = {}
+    for name, ramp in ramps.items():
+        if not isinstance(ramp, list) or not 3 <= len(ramp) <= 6 or not all(_is_hex_color(c) for c in ramp):
+            errors.append(f"sprite.ramps.{name} must be 3-6 #RRGGBB colors, dark to light")
+
+    colors = sprite.get("colors", {})
+    if not isinstance(colors, dict):
+        errors.append("sprite.colors must be a dict")
+        colors = {}
+    for key, v in colors.items():
+        if len(key) != 1 or not _is_hex_color(v):
+            errors.append(f"sprite.colors.{key} must be one character mapped to #RRGGBB")
+
+    parts = sprite.get("parts")
+    if not isinstance(parts, list) or not 2 <= len(parts) <= 24:
+        errors.append("sprite.parts must be a list of 2-24 parts")
+        parts = []
+    names = set()
+    for i, part in enumerate(parts):
+        where = f"sprite.parts[{i}]"
+        if not isinstance(part, dict):
+            errors.append(f"{where} must be a dict")
+            continue
+        if isinstance(part.get("name"), str):
+            names.add(part["name"])
+        ramp = part.get("ramp")
+        if not isinstance(ramp, str) or ramp not in ramps:
+            errors.append(f"{where}.ramp must name one of sprite.ramps")
+        number(where, part, "x", -2, 34, required=True)
+        number(where, part, "y", -2, 32, required=True)
+        number(where, part, "rx", 0.5, 16, required=True)
+        number(where, part, "ry", 0.5, 16, required=True)
+        number(where, part, "z", -30, 60)
+        number(where, part, "h", 0, 12)
+        number(where, part, "square", 1, 8)
+        number(where, part, "angle", -360, 360)
+        number(where, part, "bands", 0, 16)
+        if part.get("mirror") not in (None, True, False, "walk"):
+            errors.append(f'{where}.mirror must be true, false or "walk"')
+        step = part.get("step")
+        if step is not None and (not isinstance(step, list) or len(step) != 2 or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and -6 <= v <= 6 for v in step)):
+            errors.append(f"{where}.step must be [dx, dy] with values from -6 to 6")
+
+    details = sprite.get("details", [])
+    if not isinstance(details, list) or len(details) > 16:
+        errors.append("sprite.details must be a list of at most 16 pixel maps")
+        details = []
+    for i, detail in enumerate(details):
+        where = f"sprite.details[{i}]"
+        if not isinstance(detail, dict):
+            errors.append(f"{where} must be a dict")
+            continue
+        number(where, detail, "x", -4, 34, required=True)
+        number(where, detail, "y", -4, 32, required=True)
+        if detail.get("on") is not None and (not isinstance(detail["on"], str) or detail["on"] not in names):
+            errors.append(f"{where}.on must name a part")
+        rows = detail.get("rows")
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 30 or not all(
+                isinstance(r, str) and len(r) <= 32 for r in rows) or not any(rows):
+            errors.append(f"{where}.rows must be 1-30 strings of up to 32 characters")
+            continue
+        unknown = sorted(set("".join(rows)) - set(colors) - {"o", "."})
+        if unknown:
+            errors.append(f"{where}.rows uses characters missing from sprite.colors: {' '.join(unknown)}")
+
+    return errors
+
+
 def validate_monster(data: dict) -> list[str]:
     """Validate a monster definition. Returns a list of error strings (empty = valid).
 
     Expected shape:
       kind: str
       stats: {hp: int, walk_time: float, decision_time: float, damage: int}
-      sprite: {colors: {key: "#hex"}, frames: [[[colorKey, x, y, w, h], ...], ...]}
+      sprite: a sculpt recipe ({style: "sculpt", ...}, see client/sculpt.js), or
+              {colors: {key: "#hex"}, frames: [[[colorKey, x, y, w, h], ...], ...]}
       behavior: {rules: [...]}  (optional)
       death_sprite: {colors: {...}, frames: [...]}  (optional)
     """
@@ -76,6 +165,8 @@ def validate_monster(data: dict) -> list[str]:
     sprite = data.get("sprite")
     if not isinstance(sprite, dict):
         errors.append("sprite must be a dict")
+    elif sprite.get("style") == "sculpt":
+        errors.extend(validate_sculpt_sprite(sprite))
     else:
         colors = sprite.get("colors")
         if not isinstance(colors, dict):

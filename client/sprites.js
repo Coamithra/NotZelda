@@ -27,6 +27,31 @@ function drawShadedLayers(ctx, px, py, layers, colors, resolution, S) {
   ctx.drawImage(c, Math.round(px - m), Math.round(py - m), c.width * S, c.height * S);
 }
 
+// Sculpted sprite (see sculpt.js) -> canvas, cached on the recipe itself.
+const _sculpted = new WeakMap();
+function sculptCanvas(sprite, pose, dead) {
+  let frames = _sculpted.get(sprite);
+  if (!frames) _sculpted.set(sprite, frames = {});
+  const id = dead === undefined ? pose : "d" + dead;
+  if (!frames[id]) {
+    const c = frames[id] = ART.makeCanvas(SCULPT.W, SCULPT.H), g = c.getContext("2d"), im = g.createImageData(c.width, c.height);
+    SCULPT.render(sprite, pose, dead).forEach((p, i) => { if (p) im.data.set([p[0], p[1], p[2], 255], i * 4); });
+    g.putImageData(im, 0, 0);
+  }
+  return frames[id];
+}
+function drawSculpted(ctx, px, py, c, S, flip) {
+  const x = Math.round(px - (SCULPT.W - 16) / 2 * S), y = Math.round(py - (SCULPT.H - 16) * S), w = c.width * S;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(flip ? x + w : x, y);
+  if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(c, 0, 0, w, c.height * S);
+  ctx.restore();
+}
+const isSculpted = sprite => !!sprite && sprite.style === "sculpt";
+const spriteFrameCount = sprite => (isSculpted(sprite) ? SCULPT.WALK : ((sprite && sprite.frames) || []).length);
+
 function _withAlpha(ctx, alpha, fn) {
   const prev = ctx.globalAlpha;
   ctx.globalAlpha = prev * alpha;
@@ -90,6 +115,11 @@ function drawMonsterSprite(ctx, px, py, kind, hopFrame, S, opts) {
   }
   const sprite = customMonsterSprites[kind];
   if (!sprite) return;
+  if (isSculpted(sprite)) {
+    const pose = hopFrame % SCULPT.WALK, c = sculptCanvas(sprite, pose);
+    drawSculpted(ctx, px, py, flash ? ART.silhouette(c, kind + "*" + pose, "#ffffff") : c, S, flip && sprite.faces === "right");
+    return;
+  }
   const res = sprite.resolution || 1, eS = S / res, frame = hopFrame % sprite.frames.length;
   const y = py + (sprite.yOff ? sprite.yOff[frame] * eS : 0);
   drawShadedLayers(ctx, px, y, sprite.frames[frame], sprite.colors, res, eS);
@@ -102,6 +132,7 @@ function drawMonsterSprite(ctx, px, py, kind, hopFrame, S, opts) {
 // Number of death frames; the last one stays behind as the corpse
 function monsterDeathFrames(kind) {
   if (ART.has("dead_" + kind)) return ART.frames("dead_" + kind);
+  if (isSculpted(customMonsterSprites[kind])) return SCULPT.DEATH;
   const d = customDeathSprites[kind];
   return d && d.frames ? d.frames.length : 3;
 }
@@ -114,6 +145,10 @@ function drawMonsterDeath(ctx, px, py, kind, deathFrame, S, flip) {
     return;
   }
   const main = customMonsterSprites[kind], sprite = customDeathSprites[kind];
+  if (isSculpted(main)) {
+    drawSculpted(ctx, px, py, sculptCanvas(main, 0, Math.min(deathFrame, SCULPT.DEATH - 1)), S, flip && main.faces === "right");
+    return;
+  }
   let frame, colors, res = (main && main.resolution) || 1;
   if (sprite && sprite.frames && sprite.frames.length) {
     frame = sprite.frames[Math.min(deathFrame, sprite.frames.length - 1)];

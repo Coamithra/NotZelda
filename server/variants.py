@@ -57,6 +57,8 @@ def _shift_sprite_colors(sprite: dict, hue_offset: float) -> dict:
         v = colors[key]
         if isinstance(v, str) and v.startswith("#") and len(v) == 7:
             colors[key] = _shift_hex_hue(v, hue_offset)
+    for name, ramp in new_sprite.get("ramps", {}).items():
+        new_sprite["ramps"][name] = [_shift_hex_hue(c, hue_offset) for c in ramp]
     return new_sprite
 
 

@@ -10,109 +10,98 @@ The "walkable" field is REQUIRED — it determines if players/monsters can walk 
 
 The optional "bright" field (boolean) marks light-emitting tiles like braziers, torches, or glowing crystals. Bright tiles get a flickering radial glow effect rendered over them in-game. Only use this for tiles that should visually emit light.
 
-## RESPONSE FORMAT
-Return ONLY valid JSON (no markdown, no explanation):
-```
-{
-  "tiles": [
-    {
-      "id": "lava_floor",
-      "walkable": true,
-      "tags": ["fire", "floor"],
-      "colors": {"base": "#3a1a0a", "alt": "#2a0a00", "glow": "#cc4400"},
-      "layers": [
-        ["alt", 2, 3, 3, 2],
-        ["alt", 9, 7, 2, 3],
-        ["glow", 3, 7, 1, 1],
-        ["glow", 10, 4, 1, 1],
-        ["glow", 6, 12, 2, 1]
-      ]
-    },
-    {
-      "id": "dark_brazier",
-      "walkable": false,
-      "bright": true,
-      "tags": ["fire", "light", "decoration"],
-      "colors": {"base": "#3a3a4a", "alt": "#2a2a3a", "flame": "#ffcc33", "bowl": "#5a4a3a"},
-      "layers": [
-        ["alt", 0, 3, 16, 1], ["alt", 0, 7, 16, 1], ["alt", 0, 11, 16, 1],
-        ["bowl", 5, 8, 6, 6], ["bowl", 6, 7, 4, 2],
-        ["flame", 6, 3, 4, 5], ["#f83", 7, 4, 2, 3]
-      ]
-    }
-  ]
-}
-```
+## ART STYLE
+The game has a painted 16-bit look with cool, tinted colours: dungeon stone is muted purple, temple stone is deep teal. There is no neutral grey, black or white. The renderer adds a lit top-left edge, a shaded lower edge and a faint texture to every shape by itself, so draw flat shapes with few tones and never draw your own bevels or drop shadows.
+
+- **Build on the theme's stone.** Use the base, joint, light and dark colours of the matching reference tile below for the stonework, and add ONE accent (moss, rust, crystal, bone, coral...) with 2-3 tones. The new tile sits among the built-in ones, so it must share their stone.
+- **Floors are quiet.** Monsters stand on them. Keep every tone close to the base, keep accents small (at most a quarter of the tile), and use muted accent colours.
+- **Walls and obstacles are bolder.** Darker stone, or one clear centred object that reads at a glance (a barred window, a crystal cluster, a statue).
+- **Shift the hue, not only the brightness:** shadows lean purple or blue, highlights lean warm and pale.
+- **Floors must tile.** The slab joint runs along the top row (y = 0) and left column (x = 0) only, as in the references.
+- Avoid random scattered dots. Group pixels into shapes: cracks as connected lines, moss as clumps creeping in from a joint, bones as recognisable bones.
+
+Useful accents (dark, middle, light): moss #2f5f48 #4c7a4a #86b45a; rust #6e4433 #a8583a #d0854c; bone #8b7c8c #c9bdb4 #ede3d2; crystal #4a3f8c #7d6fd0 #c3b8ff; ember #a82f42 #f5a04a #ffe6a0; coral #8a3f58 #d2647a #f5a89a; algae #17626e #26928c #8fd890; gold #6e3f2c #b0703a #e6b04a.
 
 ## REFERENCE TILES
-Use these built-in dungeon tiles as a reference for style and detail level:
-
-Dungeon wall (non-walkable) — dark stone with horizontal mortar lines:
+Dungeon theme, the floor and wall that surround your tiles:
 ```
 {
-  "id": "dungeon_wall", "walkable": false,
-  "colors": {"base": "#3a3a4a", "alt": "#2a2a3a"},
+  "id": "dungeon_floor", "walkable": true, "tags": ["dungeon", "floor", "stone"],
+  "colors": {"base": "#5a5275", "joint": "#332b4f", "light": "#6f6888", "dark": "#4a4465"},
   "layers": [
-    ["alt",0,0,1,1], ["alt",8,0,1,1], ["alt",0,3,16,1], ["alt",4,4,1,1],
-    ["alt",12,4,1,1], ["alt",0,7,16,1], ["alt",0,8,1,1], ["alt",8,8,1,1],
-    ["alt",0,11,16,1], ["alt",4,12,1,1], ["alt",12,12,1,1], ["alt",0,15,16,1]
+    ["joint", 0, 0, 16, 1], ["joint", 0, 0, 1, 16], ["light", 3, 3, 4, 1], ["light", 10, 6, 3, 1],
+    ["dark", 5, 10, 4, 1], ["dark", 11, 12, 3, 1], ["dark", 13, 3, 2, 1]
+  ]
+}
+```
+```
+{
+  "id": "dungeon_wall", "walkable": false, "tags": ["dungeon", "wall", "stone"],
+  "colors": {"base": "#463b68", "joint": "#251d40", "light": "#564a7a", "dark": "#3a3058"},
+  "layers": [
+    ["light", 1, 0, 7, 3], ["dark", 9, 4, 3, 3], ["light", 5, 8, 3, 3], ["dark", 1, 12, 3, 3],
+    ["joint", 0, 3, 16, 1], ["joint", 0, 0, 1, 3], ["joint", 8, 0, 1, 3], ["joint", 0, 7, 16, 1],
+    ["joint", 4, 4, 1, 3], ["joint", 12, 4, 1, 3], ["joint", 0, 11, 16, 1], ["joint", 0, 8, 1, 3],
+    ["joint", 8, 8, 1, 3], ["joint", 0, 15, 16, 1], ["joint", 4, 12, 1, 3], ["joint", 12, 12, 1, 3]
   ]
 }
 ```
 
-Dungeon floor (walkable) — stone floor with scattered dark speckles and subtle cracks:
+Water temple theme, the floor and wall that surround your tiles:
 ```
 {
-  "id": "dungeon_floor", "walkable": true,
-  "colors": {"base": "#5a5a5a", "alt": "#4a4a4a"},
+  "id": "temple_floor", "walkable": true, "tags": ["water", "floor", "stone"],
+  "colors": {"base": "#37798f", "joint": "#1b4260", "light": "#4d92a2", "dark": "#2b5f78"},
   "layers": [
-    ["alt",0,0,1,1], ["alt",3,0,1,1], ["alt",8,0,2,1], ["alt",15,0,1,1],
-    ["alt",1,1,1,1], ["alt",13,1,2,1], ["alt",3,2,1,1], ["alt",6,2,3,1],
-    ["alt",12,2,1,1], ["alt",2,3,1,1], ["alt",4,3,1,1], ["alt",14,3,2,1],
-    ["alt",15,4,1,1], ["alt",0,5,1,1], ["alt",6,5,2,1], ["alt",9,5,2,1],
-    ["alt",13,5,1,1], ["alt",1,6,1,1], ["alt",5,6,1,1], ["alt",10,6,2,1],
-    ["alt",6,7,2,1], ["alt",11,7,1,1], ["alt",13,7,3,1], ["alt",1,8,2,1],
-    ["alt",4,8,1,1], ["alt",12,8,1,1], ["alt",4,9,1,1], ["alt",15,9,1,1],
-    ["alt",4,10,1,1], ["alt",11,10,1,1], ["alt",13,10,2,1], ["alt",3,11,1,1],
-    ["alt",7,11,2,1], ["alt",12,11,1,1], ["alt",15,11,1,1], ["alt",1,12,1,1],
-    ["alt",7,12,1,1], ["alt",10,12,1,1], ["alt",3,13,1,1], ["alt",5,13,2,1],
-    ["alt",11,13,1,1], ["alt",14,13,1,1], ["alt",1,14,1,1], ["alt",4,14,2,1],
-    ["alt",8,14,1,1], ["alt",4,15,1,1], ["alt",7,15,1,1], ["alt",9,15,1,1],
-    ["#3a3a3a",4,3,1,6], ["#3a3a3a",4,9,5,1], ["#3a3a3a",10,6,1,5]
+    ["joint", 0, 0, 16, 1], ["joint", 0, 0, 1, 16], ["light", 3, 3, 4, 1], ["light", 10, 6, 3, 1],
+    ["dark", 5, 10, 4, 1], ["dark", 11, 12, 3, 1], ["dark", 13, 3, 2, 1]
+  ]
+}
+```
+```
+{
+  "id": "temple_wall", "walkable": false, "tags": ["water", "wall", "stone"],
+  "colors": {"base": "#1f5569", "joint": "#0f2f47", "light": "#358590", "dark": "#174052"},
+  "layers": [
+    ["light", 1, 0, 7, 3], ["dark", 9, 4, 3, 3], ["light", 5, 8, 3, 3], ["dark", 1, 12, 3, 3],
+    ["joint", 0, 3, 16, 1], ["joint", 0, 0, 1, 3], ["joint", 8, 0, 1, 3], ["joint", 0, 7, 16, 1],
+    ["joint", 4, 4, 1, 3], ["joint", 12, 4, 1, 3], ["joint", 0, 11, 16, 1], ["joint", 0, 8, 1, 3],
+    ["joint", 8, 8, 1, 3], ["joint", 0, 15, 16, 1], ["joint", 4, 12, 1, 3], ["joint", 12, 12, 1, 3]
   ]
 }
 ```
 
-Water temple wall (non-walkable) — dark blue stone:
+A decorated floor (accent clumps on the theme's stone):
 ```
 {
-  "id": "temple_wall", "walkable": false,
-  "colors": {"base": "#1a3a5a", "alt": "#0e2a4a"},
+  "id": "mossy_slab", "walkable": true, "tags": ["dungeon", "floor", "moss"],
+  "colors": {"base": "#5a5275", "joint": "#332b4f", "light": "#6f6888", "dark": "#4a4465", "moss": "#4c7a4a", "leaf": "#86b45a"},
   "layers": [
-    ["alt",0,0,1,1], ["alt",8,0,1,1], ["alt",0,3,16,1], ["alt",4,4,1,1],
-    ["alt",12,4,1,1], ["alt",0,7,16,1], ["alt",0,8,1,1], ["alt",8,8,1,1],
-    ["alt",0,11,16,1], ["alt",4,12,1,1], ["alt",12,12,1,1], ["alt",0,15,16,1]
+    ["joint", 0, 0, 16, 1], ["joint", 0, 0, 1, 16], ["light", 3, 3, 4, 1], ["light", 10, 6, 3, 1],
+    ["dark", 5, 10, 4, 1], ["dark", 11, 12, 3, 1], ["dark", 13, 3, 2, 1], ["moss", 1, 11, 5, 4],
+    ["moss", 2, 10, 3, 1], ["leaf", 2, 11, 2, 1], ["leaf", 4, 13, 1, 1], ["moss", 12, 1, 3, 2],
+    ["leaf", 12, 1, 1, 1]
   ]
 }
 ```
 
-Water (non-walkable) — deep blue with wave pattern, blocks movement:
+A light-emitting obstacle:
 ```
 {
-  "id": "water", "walkable": false,
-  "colors": {"base": "#2a6aaa", "alt": "#3a7abb"}
+  "id": "rune_brazier", "walkable": false, "tags": ["fire", "light", "decoration"],
+  "colors": {"base": "#463b68", "joint": "#251d40", "bowl": "#6e4433", "rim": "#b0703a", "ember": "#d2503c", "flame": "#f5a04a", "core": "#ffe6a0"},
+  "layers": [
+    ["joint", 0, 3, 16, 1], ["joint", 0, 11, 16, 1], ["joint", 0, 15, 16, 1], ["bowl", 4, 9, 8, 4],
+    ["rim", 3, 8, 10, 1], ["bowl", 6, 13, 4, 2], ["ember", 5, 4, 6, 4], ["flame", 6, 2, 4, 5],
+    ["core", 7, 4, 2, 3]
+  ]
 }
 ```
 
-Shallow water (walkable) — lighter blue, players can wade through:
-```
-{
-  "id": "shallow_water", "walkable": true,
-  "colors": {"base": "#5a9acc", "alt": "#6aaadd"}
-}
-```
+The water temple also has built-in water (blocks movement) and shallow_water (walkable). New tiles should sit well next to them.
 
-For water_temple themes, prefer aquatic colors (blues, teals, greens) and feel free to use water/shallow_water as design elements. New tiles should complement these built-in water tiles.
+## RESPONSE FORMAT
+Return ONLY valid JSON (no markdown, no explanation): {"tiles": [ ... ]}, where each tile has the fields shown in the reference tiles.
 
 ## RULES
 1. IDs MUST be lowercase_snake_case [a-z][a-z0-9_]*
@@ -121,5 +110,5 @@ For water_temple themes, prefer aquatic colors (blues, teals, greens) and feel f
 4. Optionally set "bright": true for light-emitting tiles (torches, braziers, glowing crystals, etc.)
 5. Each layer is [colorKey, x, y, w, h] — all coordinates must be within the 16x16 grid
 6. Color keys reference named colors in the "colors" dict, or can be literal "#RRGGBB" hex
-7. Use 4-15 rect layers per tile for visual detail
+7. Use 8-24 rect layers per tile
 8. Create visually distinct tiles that fit the requested theme

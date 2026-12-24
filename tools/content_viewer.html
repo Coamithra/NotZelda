@@ -247,6 +247,7 @@ body { background: #1a1a2e; color: #e0e0e0; font-family: 'Consolas', 'Monaco', m
 
 <script src="/art_data.js"></script>
 <script src="/art.js"></script>
+<script src="/sculpt.js"></script>
 <script src="/scene.js"></script>
 <script src="/sprite_data.js"></script>
 <script src="/sprites.js"></script>
@@ -485,15 +486,21 @@ function createRoomItem(entry) {
 const _animatedCanvases = []; // [{canvas, sprite, scale}]
 let _animFrame = 0;
 
-// Same outline-and-shading pass the game applies
+// Same drawing code as the game. scale = canvas px per art px of a 16 px sprite
 function drawPreviewFrame(ctx, sprite, frame, scale) {
+  if (isSculpted(sprite)) {
+    const c = sculptCanvas(sprite, frame), S = scale * 16 / SCULPT.W;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(c, 0, (SCULPT.W - SCULPT.H) * S, c.width * S, c.height * S);
+    return;
+  }
   const res = sprite.resolution || 1;
   drawShadedLayers(ctx, 0, 0, sprite.frames[frame], sprite.colors, res, scale / res);
 }
 
 function renderMonsterThumb(canvas, monsterData) {
   const sprite = monsterData.sprite;
-  if (!sprite || !sprite.frames || !sprite.frames[0]) return;
+  if (!spriteFrameCount(sprite)) return;
   canvas._sprite = sprite;
   canvas._scale = 2;
   _animatedCanvases.push(canvas);
@@ -506,8 +513,8 @@ function _animTick() {
   _animFrame++;
   for (const canvas of _animatedCanvases) {
     const sprite = canvas._sprite;
-    if (!sprite || !sprite.frames) continue;
-    const frame = _animFrame % sprite.frames.length;
+    if (!spriteFrameCount(sprite)) continue;
+    const frame = _animFrame % spriteFrameCount(sprite);
     const ctx = canvas.getContext('2d');
     const s = canvas._scale;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -684,7 +691,7 @@ function showMonsterDetails(entry) {
 
   // Render animated sprite preview
   const previewDiv = document.getElementById('spritePreview');
-  if (d.sprite && d.sprite.frames) {
+  if (spriteFrameCount(d.sprite)) {
     const c = document.createElement('canvas');
     c.width = 64; c.height = 64;
     c._sprite = d.sprite;
@@ -696,7 +703,7 @@ function showMonsterDetails(entry) {
 
     const label = document.createElement('span');
     label.style.cssText = 'color:#666;font-size:11px;vertical-align:top;margin-left:4px';
-    label.textContent = `${d.sprite.frames.length} frames`;
+    label.textContent = `${spriteFrameCount(d.sprite)} frames`;
     previewDiv.appendChild(label);
   }
 }
