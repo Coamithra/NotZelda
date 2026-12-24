@@ -30,8 +30,9 @@ from dataclasses import dataclass, field
 # ---------------------------------------------------------------------------
 
 _debug = os.environ.get("DEBUG_MODE", "").lower() in ("1", "true")
-ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
-GENERATION_TIMEOUT = 15.0       # seconds before giving up on API call
+ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-5-5")
+GENERATION_TIMEOUT = 90.0       # seconds before giving up on API call (includes thinking)
+API_MAX_TOKENS = 16000          # thinking counts toward this as well as the JSON
 CLI_TIMEOUT = 600.0             # CLI is much slower than API
 MAX_API_CALLS_PER_MINUTE = 15   # higher limit: one room = multiple calls
 MAX_API_CALLS_PER_DAY = 600
@@ -96,10 +97,9 @@ class RateLimiter:
 
 MODEL_PRICING = {
     # (input $/MTok, output $/MTok)
-    "claude-haiku-4-5":          (1.00, 5.00),
-    "claude-haiku-4-5-20251001": (1.00, 5.00),
-    "claude-sonnet-4-6":        (3.00, 15.00),
-    "claude-opus-4-6":          (15.00, 75.00),
+    "claude-haiku-5-5":  (0.10, 0.50),   # prompts up to 100K tokens
+    "claude-sonnet-5-6": (2.00, 10.00),
+    "claude-opus-5-6":   (4.00, 20.00),
 }
 # Prompt caching price multipliers (relative to base input price)
 CACHE_WRITE_MULTIPLIER = 1.25   # 25% more expensive than base input
@@ -730,8 +730,18 @@ def patch_duplicate_name(data: dict, existing_names: list[str]) -> list[str]:
     return [f"Renamed \"{name}\" to \"{data['name']}\" (duplicate)"]
 
 
-def patch_monster_rules(behavior: dict) -> list[str]:
-    """Clamp out-of-range rule params to valid bounds."""
+# Longest gap allowed between two uses of the same attack rule. Cooldowns are
+# counted in decisions, so the same number means different times per monster.
+MAX_ATTACK_COOLDOWN_SECONDS = 12.0
+
+
+def patch_monster_rules(monster: dict) -> list[str]:
+    """Clamp out-of-range rule params in a monster's behavior to valid bounds."""
+    behavior = monster.get("behavior")
+    if not isinstance(behavior, dict):
+        return []
+    stats = monster.get("stats")
+    decision_time = stats.get("decision_time") if isinstance(stats, dict) else None
     patches = []
     for ri, rule in enumerate(behavior.get("rules", [])):
         if not isinstance(rule, dict):
@@ -752,6 +762,12 @@ def patch_monster_rules(behavior: dict) -> list[str]:
         if isinstance(cd, (int, float)) and cd < 0:
             patches.append(f"Clamped rule[{ri}] cooldown {cd} -> 0")
             rule["cooldown"] = 0
+        elif (isinstance(cd, (int, float)) and action in ("projectile", "charge", "teleport", "area")
+                and isinstance(decision_time, (int, float)) and decision_time > 0):
+            longest = max(2, int(MAX_ATTACK_COOLDOWN_SECONDS / decision_time))
+            if cd > longest:
+                patches.append(f"Clamped rule[{ri}] cooldown {cd} -> {longest}")
+                rule["cooldown"] = longest
         warmup = rule.get("warmup")
         if isinstance(warmup, (int, float)) and warmup < 0:
             patches.append(f"Clamped rule[{ri}] warmup {warmup} -> 0")
@@ -829,8 +845,8 @@ def auto_patch(data: dict, existing_walkable: set[str],
     patches.extend(patch_monster_placements(data, walkable))
     patches.extend(patch_monster_groups(data))
     for m in data.get("new_monsters", []):
-        if isinstance(m, dict) and isinstance(m.get("behavior"), dict):
-            patches.extend(patch_monster_rules(m["behavior"]))
+        if isinstance(m, dict):
+            patches.extend(patch_monster_rules(m))
     return patches
 
 
@@ -957,7 +973,7 @@ async def _call_api(system_prompt: str, user_prompt: str) -> tuple[str, int, int
             None,
             lambda: client.messages.create(
                 model=ANTHROPIC_MODEL,
-                max_tokens=4096,
+                max_tokens=API_MAX_TOKENS,
                 system=[{
                     "type": "text",
                     "text": system_prompt,
@@ -976,7 +992,11 @@ async def _call_api(system_prompt: str, user_prompt: str) -> tuple[str, int, int
         log.server(f"[GEN] Cache hit: {cache_read} tokens read from cache")
     elif cache_write:
         log.server(f"[GEN] Cache miss: {cache_write} tokens written to cache")
-    return (response.content[0].text.strip(),
+    # A reply can start with thinking blocks, so pick text by type, not position.
+    text = "".join(b.text for b in response.content if b.type == "text").strip()
+    if response.stop_reason == "refusal" or not text:
+        raise RuntimeError(f"API reply had no usable text (stop_reason={response.stop_reason})")
+    return (text,
             usage.input_tokens,
             usage.output_tokens,
             cache_write,
@@ -1142,17 +1162,11 @@ async def generate_monster_design(
     def _validate(data):
         return validate_monster_design(data)
 
-    def _patch(data):
-        b = data.get("behavior")
-        if isinstance(b, dict):
-            return patch_monster_rules(b)
-        return []
-
     return await _call_ai(
         system_prompt=SYSTEM_PROMPT_MONSTER_DESIGN,
         user_prompt=prompt,
         validate_fn=_validate,
-        patch_fn=_patch,
+        patch_fn=patch_monster_rules,
         label="monster_design",
     )
 
