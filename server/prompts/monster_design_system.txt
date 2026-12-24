@@ -32,14 +32,15 @@ Return ONLY valid JSON (no markdown, no explanation).
 
 ## BEHAVIOR RULES
 
-Rules are evaluated top-to-bottom each tick; first matching condition wins and its action executes.
+Rules are evaluated top-to-bottom at every decision (once per `decision_time`); first matching condition wins and its action executes.
 Structure: urgent conditions → combat → approach → default.
 Each rule: `{"if": "<condition>", ...params, "do": "<action>", ...params}`
 
 ### Rule timing (optional on any rule)
 
-- `warmup` (int, ticks): Delay execution by N ticks after condition matches. Monster does nothing during warmup. Parameters are locked in at warmup start (e.g. direction toward the player's position when warmup began). Used for telegraphed attacks — clients receive visual warnings during warmup.
-- `cooldown` (int, ticks): After execution, this specific rule is skipped for N ticks. Other rules still evaluate normally. Use to limit attack frequency.
+- `warmup` (int, decisions): Delay execution by N decisions (N × `decision_time` seconds) after condition matches. Monster does nothing during warmup. Parameters are locked in at warmup start (e.g. direction toward the player's position when warmup began). Used for telegraphed attacks — clients receive visual warnings during warmup.
+- `cooldown` (int, decisions): Minimum number of decisions between two uses of this rule. Other rules still evaluate normally. Use to limit attack frequency.
+- Both are counted in the monster's own decisions, NOT seconds or game ticks. Work out the real time: seconds = cooldown × `decision_time`. Attacks should come every 2-6 seconds (teleports up to 12), so a monster with `decision_time` 1.5 wants a projectile cooldown of 2-4, and one with 0.5 wants 4-12. A cooldown of 20 at `decision_time` 1.5 means 30 seconds between shots — the player will never see the attack.
 
 ### Conditions
 
@@ -48,7 +49,7 @@ Each rule: `{"if": "<condition>", ...params, "do": "<action>", ...params}`
 - `player_in_range_line`: `range` (1-15), `los` (bool). Player on same row or column within N tiles. `los: true` checks line-of-sight (obstacles block). Best for triggering projectiles and charges.
 - `hp_below`: `value` (1-100). Monster HP below N hit points.
 - `hp_above`: `value` (1-100). Monster HP above N hit points.
-- `random_chance`: `value` (0-100). N% chance per tick.
+- `random_chance`: `value` (0-100). N% chance per decision.
 - `always`: Always true. Use as last rule. With cooldown, creates repeating timers.
 
 ### Actions
@@ -97,6 +98,6 @@ Design interesting, varied behavior — not just "chase and hit".
 ## AVOID THESE
 - Low HP → hold: a wounded monster standing still is boring. Use flee, teleport, or a desperation attack instead.
 - Attacks without warmup: charges should have warmup 1, area attacks warmup 1-2, so players can dodge. Exception is at high difficulty levels (8+).
-- Missing cooldown on attacks: without cooldown, the monster fires every single tick. Again exception at high difficulty.
+- Missing cooldown on attacks: without cooldown, the monster fires at every single decision. Again exception at high difficulty.
 - Overusing flee: `hp_below → move away` should be rare — most monsters fight to the death. Reserve flee for cowardly or intelligent monsters. It's a video game: dying enemies running away is usually not fun.
 - All chase: mix in hold, patrol, random wander, or different attacks at different ranges for variety. For simple (low difficulty <4) monsters, random wander is often more appropriate than chasing.
