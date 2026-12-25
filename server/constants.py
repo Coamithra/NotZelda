@@ -72,6 +72,14 @@ MAX_COMMANDS_PER_TICK = 10
 MAX_COMMAND_QUEUE = 100
 HEART_RESTORE_HP = 2
 PLAYER_MAX_HP = 6
+AFK_TIMEOUT = 120.0             # seconds without real input before a player shows as AFK
+
+# /roll limits
+ROLL_MAX_DICE = 10
+ROLL_MIN_SIDES = 2
+ROLL_MAX_SIDES = 1000
+ROLL_DEFAULT_SIDES = 100
+
 PLAYER_RESPAWN_DELAY = 5.5
 GUARD_COOLDOWN = 10
 GUARD_DESPAWN_TIMEOUT = 30.0   # seconds before summoned guards vanish

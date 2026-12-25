@@ -1117,6 +1117,51 @@ function renderNpcThinking() {
   }
 }
 
+// "zzz" over players who haven't touched the controls for a while, ourselves included
+function renderAfkBubbles() {
+  const S = SCALE, ctx = G.ui.ctx, step = Math.floor(Date.now() / 400) % 6;
+  const idle = Object.entries(G.room.otherPlayers).filter(([, p]) => p.afk);
+  if (G.player.afk) idle.push([G.player.myName, G.player]);
+  for (const [name, p] of idle) {
+    if (G.room.speechBubbles.some(b => b.from === name)) continue;
+
+    // The z's hop one after the other
+    const { x, y } = _drawBubble(tileCenterX(p.displayX), _headTop(p.displayY), 20 * S, 13 * S, S);
+    ctx.fillStyle = "#5a4a6e";
+    for (let d = 0; d < 3; d++) {
+      const zx = x + (3 + d * 5) * S, zy = y + (step === d ? 3 : 5) * S;
+      ctx.fillRect(zx, zy, 4 * S, S);
+      ctx.fillRect(zx + 2 * S, zy + S, S, S);
+      ctx.fillRect(zx + S, zy + 2 * S, S, S);
+      ctx.fillRect(zx, zy + 3 * S, 4 * S, S);
+    }
+  }
+}
+
+// Split text into lines that fit maxWidth in the current font. Breaks inside a
+// word only when that word is wider than a whole line.
+function _wrapText(ctx, text, maxWidth) {
+  const fits = s => ctx.measureText(s).width <= maxWidth;
+  if (fits(text)) return [text];
+  const lines = [];
+  let line = null;
+  for (const word of text.split(" ")) {
+    const test = line === null ? word : line + " " + word;
+    if (fits(test)) { line = test; continue; }
+    if (line !== null && line.trim()) lines.push(line);
+    let chars = [...word];  // whole characters, so a break can't split an emoji
+    while (chars.length > 1 && !fits(chars.join(""))) {
+      let n = chars.length - 1;
+      while (n > 1 && !fits(chars.slice(0, n).join(""))) n--;
+      lines.push(chars.slice(0, n).join(""));
+      chars = chars.slice(n);
+    }
+    line = chars.join("");
+  }
+  lines.push(line);
+  return lines;
+}
+
 function renderUI() {
   if (!G.room.currentRoom) return;
 
@@ -1131,15 +1176,18 @@ function renderUI() {
   G.ui.infoMessages = G.ui.infoMessages.filter(m => now < m.expires);
   ctx.font = `${mob ? 26 : 20}px ${UI_FONT}`;
   const lh = mob ? 34 : 28;
-  for (let i = 0; i < G.ui.infoMessages.length; i++) {
-    const msg = G.ui.infoMessages[i], mw = ctx.measureText(msg.text).width;
+  let row = 0;  // messages stack upwards; the lines of one message still read downwards
+  for (const msg of G.ui.infoMessages) {
+    const lines = msg.lines || (msg.lines = _wrapText(ctx, msg.text, CW - 40));
+    const widths = lines.map(l => ctx.measureText(l).width), mw = Math.max(...widths);
     ctx.globalAlpha = Math.max(0, Math.min(1, (msg.expires - now) / 1000));
     // Lower left, clear of the south doorway (phones have the joystick there)
-    const y = mob ? CH - 62 - i * lh : CH - 38 - i * lh, x = mob ? CW / 2 - mw / 2 : 20;
-    _drawTag(x - 12, y, mw + 24, lh - 2);
+    const y = CH - (mob ? 62 : 38) - (row + lines.length - 1) * lh;
+    _drawTag((mob ? CW / 2 - mw / 2 : 20) - 12, y, mw + 24, lines.length * lh - 2);
     ctx.fillStyle = "#bfe4ff";
-    ctx.fillText(msg.text, x, y + lh - (mob ? 12 : 10));
+    lines.forEach((l, i) => ctx.fillText(l, mob ? CW / 2 - widths[i] / 2 : 20, y + (i + 1) * lh - (mob ? 12 : 10)));
     ctx.globalAlpha = 1;
+    row += lines.length;
   }
 }
 

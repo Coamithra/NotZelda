@@ -82,7 +82,7 @@ All server-side shared state lives on a `GameState` singleton (`game = GameState
 
 JSON over WebSocket.
 - Client → Server: `login` (name, description), `move` (direction), `attack`, `chat` (text), `ping`
-- Server → Client: `login_ok` (color_index, hp, max_hp), `room_enter` (tilemap + players + guards + monsters + exits + biome + music + exit_direction + hp + max_hp + optional custom_sprites + custom_death_sprites + custom_tiles + optional dungeon_debug), `room_generating` (sent before lazy dungeon room resolution), `player_moved`, `player_entered`, `player_left`, `attack` (name, direction), `chat`, `dance`, `info`, `error`, `pong`, `monster_moved`, `monster_killed`, `monster_hit`, `monster_spawned`, `player_hurt` (name, hp, max_hp, x, y, knockback), `you_died` (x, y), `player_died` (name, x, y, color_index), `hp_update` (hp, max_hp), `heart_spawned` (id, x, y), `heart_collected` (id), `music_change` (music — null for silence, or track name to switch), `debug_log` (text — dungeon/deprecation/regen events, shown in client debug overlay), `server_log` (text — raw stdout lines, shown in server log sidebar panel)
+- Server → Client: `login_ok` (color_index, hp, max_hp), `room_enter` (tilemap + players + guards + monsters + exits + biome + music + exit_direction + hp + max_hp + optional custom_sprites + custom_death_sprites + custom_tiles + optional dungeon_debug), `room_generating` (sent before lazy dungeon room resolution), `player_moved`, `player_entered`, `player_left`, `player_afk` (name, afk), `attack` (name, direction), `chat`, `whisper` (to or from, text; sent only to the two players), `dance`, `info`, `error`, `pong`, `monster_moved`, `monster_killed`, `monster_hit`, `monster_spawned`, `player_hurt` (name, hp, max_hp, x, y, knockback), `you_died` (x, y), `player_died` (name, x, y, color_index), `hp_update` (hp, max_hp), `heart_spawned` (id, x, y), `heart_collected` (id), `music_change` (music — null for silence, or track name to switch), `debug_log` (text — dungeon/deprecation/regen events, shown in client debug overlay), `server_log` (text — raw stdout lines, shown in server log sidebar panel)
 
 ## Game Systems Detail
 
@@ -135,6 +135,12 @@ MP3 tracks organized in `music/` subdirectories (`overworld/`, `dungeon1/`, `dun
 ### Networking Model
 
 Server-authoritative with client-side prediction for movement. Client moves locally at 60fps and reports to server when `Math.round(precisePos * 2) / 2` changes (i.e. the nearest half-tile snaps to a new value — triggers at 0.25 past each half-tile boundary). Client sends `position_update` with snapped `{x, y, direction}`. Server validates: half-tile snapped, rate limit (`POSITION_UPDATE_RATE`), distance (`MAX_MOVE_PER_UPDATE`), walkability, guard collision. On accept: updates `player.x/y`, relays `player_walk_half` to other clients (excluding sender). On reject: sends `reconcile` with server position. Other clients receive `player_walk_half` and animate a smooth interpolation over `HALF_WALK_TIME_MS` (125ms). All sync is scoped per room; players only receive messages about their current room.
+
+### Chat Commands
+`SLASH_COMMANDS` in `server/commands.py` is the registry. `/roll` is rolled on the server and broadcast as `info`, not `chat`, so a typed line can't pass for a result. Whispers (`/w`, `/r`) are sent only to the two players and appear only in the chat log; their text must never reach `server/log.py` or NPC chat.
+
+### AFK
+`_tick_players` marks a player AFK after `AFK_TIMEOUT` seconds without real input. Idle clients send empty `player_input` frames all the time, so `_is_activity()` counts only frames with inputs or an attack, plus every other command. Each change is one `player_afk` broadcast through `set_afk()`; `room_enter`, `player_entered` and `spectate_room` carry the current state. Dying clears it, and the idle clock restarts every tick while dead.
 
 ### Emotes
 `/dance` makes the player do a looping boogie animation (4 frames). Dance stops when the player moves. Dancing state is synced — new players entering a room see ongoing dances.

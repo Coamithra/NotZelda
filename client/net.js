@@ -277,6 +277,7 @@ function handleMessage(msg) {
         renderMonsterAttackFlashes();
         if (G.room.dark) renderDarkness();
         renderNpcThinking();
+        renderAfkBubbles();
         renderSpeechBubbles();
         renderItemPickups();
         G.ui.ctx = savedCtx;
@@ -308,6 +309,7 @@ function handleMessage(msg) {
       registerCustomContent(msg);
 
       if (msg.hp !== undefined) { G.player.myHp = msg.hp; G.player.myMaxHp = msg.max_hp; }
+      G.player.afk = !!msg.afk;
 
       G.room.otherPlayers = {};
       G.room.dancingPlayers = {};
@@ -381,6 +383,7 @@ function handleMessage(msg) {
       });
       for (const p of msg.players) {
         G.room.otherPlayers[p.name] = createOtherPlayer(p.x, p.y, p.direction, p.color_index);
+        G.room.otherPlayers[p.name].afk = !!p.afk;
         if (p.dancing) startDance(p.name);
         if (p.attacking) startAttack(p.name, p.attacking.direction);
       }
@@ -574,11 +577,13 @@ function handleMessage(msg) {
     case "player_entered":
       if (msg.name !== G.player.myName) {
         const _peSD = G.player.spectateData;
+        const entered = createOtherPlayer(msg.x, msg.y, msg.direction, msg.color_index);
+        entered.afk = !!msg.afk;
         if (_peSD && G.player.waitingForRevival) {
           // Route to spectate data — player entered the spectated room
-          _peSD.players[msg.name] = createOtherPlayer(msg.x, msg.y, msg.direction, msg.color_index);
+          _peSD.players[msg.name] = entered;
         } else {
-          G.room.otherPlayers[msg.name] = createOtherPlayer(msg.x, msg.y, msg.direction, msg.color_index);
+          G.room.otherPlayers[msg.name] = entered;
         }
         if (msg.dancing) startDance(msg.name);
         if (msg.attacking) startAttack(msg.name, msg.attacking.direction);
@@ -602,6 +607,14 @@ function handleMessage(msg) {
       break;
     }
 
+    case "player_afk": {
+      if (msg.name === G.player.myName) { G.player.afk = msg.afk; break; }
+      const _afkSD = G.player.spectateData;
+      const afkPlayer = (_afkSD && _afkSD.players[msg.name]) || G.room.otherPlayers[msg.name];
+      if (afkPlayer) afkPlayer.afk = msg.afk;
+      break;
+    }
+
     case "npc_thinking": {
       // Show animated "..." thinking bubble above the NPC
       G.room.npcThinking[msg.name] = Date.now();
@@ -622,6 +635,13 @@ function handleMessage(msg) {
       });
       const nameClass = isNpc ? "chat-name chat-npc" : "chat-name";
       appendChatLog(`<span class="${nameClass}">${escHtml(msg.from)}:</span> ${escHtml(msg.text)}`);
+      break;
+    }
+
+    case "whisper": {
+      // Chat log only: no bubble and no overlay
+      const label = msg.to ? `To ${msg.to}:` : `From ${msg.from}:`;
+      appendChatLog(`<span class="chat-whisper">${escHtml(label)} ${escHtml(msg.text)}</span>`);
       break;
     }
 
@@ -1462,6 +1482,7 @@ function handleMessage(msg) {
       };
       for (const p of (msg.players || [])) {
         sd.players[p.name] = createOtherPlayer(p.x, p.y, p.direction, p.color_index);
+        sd.players[p.name].afk = !!p.afk;
       }
       for (const ts of (msg.tombstones || [])) {
         sd.tombstones[ts.name] = { x: ts.x, y: ts.y, color_index: ts.color_index };

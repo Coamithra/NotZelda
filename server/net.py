@@ -58,7 +58,19 @@ def player_info(p) -> dict:
         info["has_lantern"] = True
     if p.has_flag("has_tide_medallion"):
         info["has_tide_medallion"] = True
+    if p.afk:
+        info["afk"] = True
     return info
+
+
+def set_afk(player, afk: bool, msgs: list):
+    """Change a player's AFK state and tell the room (themselves included), once per change."""
+    if player.afk == afk:
+        return
+    player.afk = afk
+    msgs.append(("broadcast", player.room, {
+        "type": "player_afk", "name": player.name, "afk": afk,
+    }, None))
 
 
 _debug_tasks = set()  # prevent GC of fire-and-forget debug sends
