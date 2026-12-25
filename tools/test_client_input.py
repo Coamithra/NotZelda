@@ -7,10 +7,11 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
+HTML = (ROOT / "client/client.html").read_text(encoding="utf-8")
 
 # The title screen's key handler sits in client.html's inline script; the popover has to coexist with it.
 TITLE_KEYS = re.search(r'document\.addEventListener\("keydown", function titleKey.*?\n\}\);',
-                       (ROOT / "client/client.html").read_text(encoding="utf-8"), re.S).group(0)
+                       HTML, re.S).group(0)
 
 HARNESS = """
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
@@ -162,6 +163,37 @@ down("ArrowLeft"); assert.deepEqual([...G.player.dirStack], ["left"]); up("Arrow
 assert.deepEqual(Object.keys(G.player.keysDown), []); assert.equal(G.player.dirStack.length, 0);
 """)
     print("  PASS: sliders and buttons keep their keys, and Escape hands the keyboard back")
+
+
+def test_held_keys_stay_where_they_began():
+    _node("""
+const held = { repeat: true };
+// Walking right while clicking the button: the slider must not run off with the key
+down("ArrowRight"); fire(button, "click");
+let e = down("ArrowRight", held); assert(e.defaultPrevented, "a held walking key moves the slider");
+up("ArrowRight");
+// Pressed on the slider, it keeps moving the slider and not the player
+down("ArrowRight"); e = down("ArrowRight", held);
+assert(!e.defaultPrevented); assert(e.stopped); assert.equal(G.player.dirStack.length, 0);
+up("ArrowRight");
+// Enter held on the button closes the popover; its repeats mean nothing to the game or the title screen
+button.focus(); down("Enter"); assert(!isOpen()); assert.equal(doc.activeElement, body);
+down("Enter", held); assert(!G.ui.chatFocused, "the held Enter opened the chat"); up("Enter");
+ctx.TITLE.phase = "title";
+fire(button, "click"); button.focus(); down("Enter"); assert(!isOpen());
+down("Enter", held); assert.equal(ctx.TITLE.advanced, 0, "the held Enter opened the login card"); up("Enter");
+// Other held keys are left alone
+ctx.TITLE.phase = "done";
+down("ArrowUp"); down("ArrowUp", held); assert.deepEqual([...G.player.dirStack], ["up"]);
+""")
+    print("  PASS: a held key stays with the game or the popover, wherever it was first pressed")
+
+
+def test_popover_keeps_focus_on_its_padding():
+    # Without tabindex, a click on the padding or a readout moves the focus to <body>,
+    # and the next Enter, Space or arrow goes to the game or the title screen.
+    assert re.search(r'<div id="audio-popover"[^>]* tabindex="-1"', HTML)
+    print("  PASS: a click between the controls keeps the focus in the popover")
 
 
 def test_popover_open_and_close():

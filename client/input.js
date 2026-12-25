@@ -217,10 +217,19 @@ document.addEventListener("pointerdown", (e) => {
   if (!_inAudioUI(e.target)) closeAudioPopover();
 }, true);
 
+let _audioKey = null;  // last fresh key press that began in the audio UI
+
 // Capturing, so these keys never reach the game or the title screen. The controls
 // still get them: stopping an event does not cancel what the browser does with it.
 document.addEventListener("keydown", (e) => {
   const inside = _inAudioUI(e.target);
+  // A held key stays with whoever got its first press
+  if (!e.repeat) _audioKey = inside ? e.code : null;
+  else if (inside !== (e.code === _audioKey)) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   if (!audioPopover.classList.contains("open")) {
     if (inside && (e.key === " " || e.key === "Enter")) e.stopPropagation();
     return;

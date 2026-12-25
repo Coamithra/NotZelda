@@ -304,8 +304,8 @@ const MusicPlayer = (function () {
   }
 
   function silence() {
-    // Fade out and stay silent until the player leaves the current biome
-    if (!playing) return;
+    // Fade out and stay silent until the player leaves the current biome.
+    // Also while music is off, or switching it on would start the old track.
     if (currentTrack) {
       fadeOut(currentTrack, FADE_MS);
     }

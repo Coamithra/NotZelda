@@ -144,6 +144,20 @@ assert.equal(p.audios.filter(a => !a.paused).length, 0, "start() undid the mute"
     print("  PASS: start() doesn't undo a mute, and switching on resumes track and choir")
 
 
+def test_silence_while_muted():
+    _node("""
+const p = load();
+p.TITLE.hide(); p.MusicPlayer.start(); p.MusicPlayer.setRoom("d1_3_3", "dungeon", "boss1"); p.MusicPlayer.startChoir(1); p.run(1000);
+p.AudioSettings.toggleMusic(); p.run(1000);
+p.MusicPlayer.silence(); p.MusicPlayer.stopChoir(); p.run(1000);   // the boss dies
+p.AudioSettings.toggleMusic(); p.run(1000);
+assert.equal(p.audios.filter(a => !a.paused).length, 0, "the dead boss's music came back");
+p.MusicPlayer.setRoom("clearing", "forest", "overworld"); p.run(1000);
+near(p.playing("music_overworld.mp3")[0].volume, 0.4);
+""")
+    print("  PASS: a boss that dies while music is off leaves the room silent")
+
+
 def test_toggle_before_login():
     _node("""
 const p = load();
@@ -166,6 +180,11 @@ p.AudioSettings.setMusicVolume(0); near(track.volume, 0); near(choir.volume, 0);
 p.AudioSettings.setMusicVolume(1); near(track.volume, 1); near(choir.volume, 0.875);
 // The choir never asks for more than the browser allows
 p.MusicPlayer.startChoir(1); p.run(1000); near(choir.volume, 1);
+p.AudioSettings.setMusicVolume(0.4); p.MusicPlayer.stopChoir(); p.run(1000);
+p.MusicPlayer.startChoir(1); p.run(400);
+const mid = choir.volume; assert(mid > 0 && mid < 0.7);
+p.AudioSettings.setMusicVolume(0.2); near(choir.volume, mid);
+p.run(1000); near(choir.volume, 0.35);
 // During a fade the change is followed without a jump, and the fade ends on it
 p.AudioSettings.setMusicVolume(0.4); p.MusicPlayer.setRoom("chapel", null, "chapel"); p.run(400);
 const next = p.find("music_chapel.mp3")[0], before = next.volume, old = track.volume;
