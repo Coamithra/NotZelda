@@ -311,9 +311,12 @@
   }
 
   /* ---------- Chat log ---------- */
+  /* Short windows: the log gives up its height first, then the canvas shrinks, so the
+     chat bar (34px) always stays in view. Phones size the canvas in scaleForMobile(). */
+  body:not(.mobile) #game { max-height: calc(100vh - 78px); }
   #chat-log {
     width: 720px;
-    height: 120px;
+    height: clamp(44px, calc(100vh - 568px), 120px);
     background: var(--night);
     border: 3px solid var(--ink);
     border-top: none;
