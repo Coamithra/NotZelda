@@ -2,6 +2,7 @@
 
 import math
 import random
+import re
 
 from server.state import game
 from server.constants import (
@@ -14,6 +15,7 @@ from server.constants import (
     SEAL_FRAGMENT_HP_BONUS, SWORD_PERP_WIDTH, PLAYER_COLLISION_MARGIN,
     KNOCKBACK_DURATION, SWORD_DAMAGE, KNOCKBACK_TILES,
     NPC_PROXIMITY_DISTANCE,
+    ROLL_MAX_DICE, ROLL_MIN_SIDES, ROLL_MAX_SIDES, ROLL_DEFAULT_SIDES,
 )
 from server import log
 from server.lifecycle import (
@@ -22,9 +24,21 @@ from server.lifecycle import (
     unlock_room, set_monster_idle,
 )
 from server.dungeons import get_dungeon_for_room, is_dungeon_room, _run_content_deprecation, start_background_regen, broadcast_to_dungeon
+from server.net import set_afk
 from server.npc_chat import find_adjacent_npc
 
 from server.constants import GHOST_ELIGIBLE
+
+
+def _is_activity(cmd_type, data) -> bool:
+    """True if a command means somebody is at the keyboard.
+
+    Idle clients keep sending ``player_input`` ~30 times a second with no
+    inputs, so receiving one says nothing by itself.
+    """
+    if cmd_type == "player_input":
+        return bool(data.get("inputs") or data.get("atk"))
+    return True
 
 
 def process_player_commands(player, now, msgs):
@@ -49,6 +63,11 @@ def process_player_commands(player, now, msgs):
     while queue and processed < MAX_COMMANDS_PER_TICK:
         cmd_type, data = queue.popleft()
         processed += 1
+        # Before dispatch: the command may move the player to another room, and
+        # the room they were AFK in is the one that has to hear they're back.
+        if _is_activity(cmd_type, data):
+            player.last_active_time = now
+            set_afk(player, False, msgs)
         if cmd_type == "player_input":
             _process_player_input(player, data, now, msgs)
         elif cmd_type == "player_state":
@@ -1075,7 +1094,8 @@ def _cmd_who(player, args, msgs):
     lines = ["Players online:"]
     for p in game.players.values():
         room_name = game.rooms[p.room]["name"]
-        lines.append(f"  {p.name} — {p.description} (in {room_name})")
+        afk = " [AFK]" if p.afk else ""
+        lines.append(f"  {p.name}{afk} — {p.description} (in {room_name})")
     msgs.append(("send", player, {"type": "info", "text": "\n".join(lines)}))
 
 
@@ -1087,6 +1107,10 @@ def _cmd_help(player, args, msgs):
         "Escape — Close chat\n"
         "M — Toggle music\n"
         "/who — List online players\n"
+        "/w <name> <message> — Whisper to one player\n"
+        "/r <message> — Answer the last whisper\n"
+        "/me <action> — Describe what you do\n"
+        "/roll — Roll 1-100 (or /roll 20, /roll 2d6)\n"
         "/dance — Bust a move\n"
         "/help — Show this message"
     )}))
@@ -1112,6 +1136,87 @@ def _cmd_me(player, args, msgs):
         msgs.append(("broadcast", player.room, {
             "type": "chat", "from": player.name, "text": f"*{args}*",
         }, None))
+
+
+_ROLL_RE = re.compile(r"(?:(\d{1,4})?d)?(\d{1,4})", re.ASCII | re.IGNORECASE)
+
+
+def _cmd_roll(player, args, msgs):
+    """/roll, /roll M, /roll dM, /roll NdM — the server rolls and tells the room.
+
+    Sent as info rather than chat: a player could type a fake result as chat.
+    """
+    match = _ROLL_RE.fullmatch(args or str(ROLL_DEFAULT_SIDES))
+    count = int(match[1] or 1) if match else 0
+    sides = int(match[2]) if match else 0
+    if not (1 <= count <= ROLL_MAX_DICE and ROLL_MIN_SIDES <= sides <= ROLL_MAX_SIDES):
+        msgs.append(("send", player, {"type": "info", "text": (
+            f"Usage: /roll, /roll 20 or /roll 2d6 "
+            f"(1-{ROLL_MAX_DICE} dice, {ROLL_MIN_SIDES}-{ROLL_MAX_SIDES} sides)"
+        )}))
+        return
+    rolls = [random.randint(1, sides) for _ in range(count)]
+    if count == 1:
+        result = f"1-{sides}: {rolls[0]}"
+    else:
+        result = f"{count}d{sides}: {' + '.join(map(str, rolls))} = {sum(rolls)}"
+    msgs.append(("broadcast", player.room, {
+        "type": "info", "text": f"{player.name} rolls {result}",
+    }, None))
+
+
+# Whispers are private: never pass their text to log.* or to NPC chat.
+
+def _split_whisper_target(args):
+    """Split "<name> <message>" into (Player or None, message).
+
+    Names may contain spaces, so take the longest online name that starts the
+    arguments: with Mary and Mary Jane online, "Mary Jane hi" is for Mary Jane.
+    """
+    target = None
+    for p in game.players.values():
+        n = len(p.name)
+        if args[:n].lower() == p.name.lower() and (len(args) == n or args[n].isspace()):
+            if target is None or n > len(target.name):
+                target = p
+    return target, args[len(target.name):].strip() if target else ""
+
+
+def _send_whisper(player, target, text, msgs):
+    msgs.append(("send", player, {"type": "whisper", "to": target.name, "text": text}))
+    msgs.append(("send", target, {"type": "whisper", "from": player.name, "text": text}))
+    target.last_whisper_from = player.name
+
+
+def _cmd_whisper(player, args, msgs):
+    words = args.split()
+    target, text = _split_whisper_target(args)
+    if len(words) < 2 or (target and not text):
+        reply = "Usage: /w <name> <message>"
+    elif target is None:
+        reply = f"No player named {words[0]} is online."
+    elif target is player:
+        reply = "You can't whisper to yourself."
+    else:
+        _send_whisper(player, target, text, msgs)
+        return
+    msgs.append(("send", player, {"type": "info", "text": reply}))
+
+
+def _cmd_reply(player, args, msgs):
+    name = player.last_whisper_from
+    target = next((p for p in game.players.values()
+                   if name and p.name.lower() == name.lower()), None)
+    if name is None:
+        reply = "Nobody has whispered to you yet."
+    elif not args:
+        reply = "Usage: /r <message>"
+    elif target is None:
+        reply = f"No player named {name} is online."
+    else:
+        _send_whisper(player, target, args, msgs)
+        return
+    msgs.append(("send", player, {"type": "info", "text": reply}))
 
 
 def _cmd_cheat(player, args, msgs):
@@ -1609,6 +1714,10 @@ SLASH_COMMANDS = {
     "help": _cmd_help,
     "dance": _cmd_dance,
     "me": _cmd_me,
+    "roll": _cmd_roll,
+    "w": _cmd_whisper,
+    "whisper": _cmd_whisper,
+    "r": _cmd_reply,
 }
 
 DEBUG_COMMANDS = {

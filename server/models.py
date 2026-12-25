@@ -74,6 +74,9 @@ class Player:
         self.chose_respawn = False    # True if dead player clicked Respawn button
         self.spectating = None        # name of player being spectated (death camera), or None
         self.spectate_room = None     # room_id of the room being spectated, or None
+        self.last_active_time = time.monotonic()  # last real input (idle input frames don't count)
+        self.afk = False              # change it only through set_afk(), which tells the room
+        self.last_whisper_from = None # name to answer with /r — a name, so it survives their reconnect
         self.avatar = Avatar(*DEFAULT_SPAWN)  # placeholder — overwritten at login
 
     def quest(self, qid: str) -> int:
