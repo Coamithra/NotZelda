@@ -40,7 +40,8 @@ document.addEventListener("keydown", (e) => {
   }
 
   if (e.key === "m" && !G.ui.chatFocused) {
-    const on = MusicPlayer.toggle();
+    const on = AudioSettings.toggleMusic();
+    refreshAudioPopover();
     G.ui.infoMessages.push({ text: on ? "Music on" : "Music off", expires: Date.now() + 2000 });
     return;
   }
@@ -101,11 +102,37 @@ G.ui.chatInput.addEventListener("blur", () => {
   G.ui.chatBar.classList.remove("focused");
 });
 
+const CHAT_HISTORY_MAX = 20;
+
+function rememberChatLine(text) {
+  const h = G.ui.chatHistory;
+  if (h[h.length - 1] !== text) h.push(text);
+  if (h.length > CHAT_HISTORY_MAX) h.shift();
+}
+
+// step -1 = older, +1 = newer; one past the newest line is the unsent draft
+function browseChatHistory(step) {
+  const h = G.ui.chatHistory, input = G.ui.chatInput;
+  const pos = Math.max(0, Math.min(h.length, G.ui.chatHistoryPos + step));
+  if (pos === G.ui.chatHistoryPos) return;
+  if (G.ui.chatHistoryPos === h.length) G.ui.chatDraft = input.value;
+  G.ui.chatHistoryPos = pos;
+  input.value = pos === h.length ? G.ui.chatDraft : h[pos];
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 G.ui.chatInput.addEventListener("keydown", (e) => {
+  // While an IME is composing, the arrows pick a candidate
+  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.isComposing) {
+    e.preventDefault();
+    browseChatHistory(e.key === "ArrowUp" ? -1 : 1);
+  }
   if (e.key === "Enter") {
     const text = G.ui.chatInput.value.trim();
     // Client-side commands
     if (text === "/networklog") {
+      rememberChatLine(text);
+      G.ui.chatHistoryPos = G.ui.chatHistory.length;
       G.conn.networkLog = !G.conn.networkLog;
       G.ui.infoMessages.push({ text: `Network log: ${G.conn.networkLog ? "ON" : "OFF"}`, expires: Date.now() + 2000 });
       G.ui.chatInput.value = "";
@@ -118,7 +145,9 @@ G.ui.chatInput.addEventListener("keydown", (e) => {
     }
     if (text && G.conn.ws && G.conn.ws.readyState === WebSocket.OPEN) {
       G.conn.ws.send(JSON.stringify({ type: "chat", text }));
+      rememberChatLine(text);
     }
+    G.ui.chatHistoryPos = G.ui.chatHistory.length;
     G.ui.chatInput.value = "";
     G.ui.chatInput.blur();
     G.ui.chatFocused = false;
@@ -132,6 +161,103 @@ G.ui.chatInput.addEventListener("keydown", (e) => {
     e.preventDefault();
   }
   e.stopPropagation();
+});
+
+// ---------------------------------------------------------------------------
+// Audio settings popover
+// ---------------------------------------------------------------------------
+const audioPopover = document.getElementById("audio-popover");
+const audioButtons = [...document.querySelectorAll(".audio-btn")];
+const musicSlider = document.getElementById("music-volume");
+const sfxSlider = document.getElementById("sfx-volume");
+const musicToggle = document.getElementById("music-toggle");
+
+function refreshAudioPopover() {
+  for (const [slider, volume] of [[musicSlider, MusicPlayer.getVolume()], [sfxSlider, SfxPlayer.getVolume()]]) {
+    slider.value = Math.round(volume * 100);
+    slider.nextElementSibling.textContent = slider.value + "%";
+  }
+  musicToggle.textContent = MusicPlayer.isEnabled() ? "Music: on" : "Music: off";
+}
+
+function openAudioPopover(btn) {
+  // Next to the button that opened it, so the layout's CSS can place it
+  btn.after(audioPopover);
+  refreshAudioPopover();
+  audioPopover.classList.add("open");
+  btn.setAttribute("aria-expanded", "true");
+  // A direction held right now would keep walking while its repeats move the slider.
+  // On phones the joystick owns this state.
+  if (!G.ui.isMobile) {
+    G.player.keysDown = {};
+    G.player.dirStack = [];
+  }
+  musicSlider.focus();
+}
+
+function closeAudioPopover() {
+  if (!audioPopover.classList.contains("open")) return;
+  audioPopover.classList.remove("open");
+  for (const btn of audioButtons) btn.setAttribute("aria-expanded", "false");
+  // Hand the keyboard back to the game
+  if (_inAudioUI(document.activeElement)) document.activeElement.blur();
+}
+
+function _inAudioUI(el) {
+  return audioPopover.contains(el) || audioButtons.includes(el);
+}
+
+for (const btn of audioButtons) {
+  btn.addEventListener("click", () => {
+    if (audioPopover.classList.contains("open")) closeAudioPopover(); else openAudioPopover(btn);
+  });
+}
+
+document.addEventListener("pointerdown", (e) => {
+  if (!_inAudioUI(e.target)) closeAudioPopover();
+}, true);
+
+let _audioKey = null;  // last fresh key press that began in the audio UI
+
+// Capturing, so these keys never reach the game or the title screen. The controls
+// still get them: stopping an event does not cancel what the browser does with it.
+document.addEventListener("keydown", (e) => {
+  const inside = _inAudioUI(e.target);
+  // A held key stays with whoever got its first press
+  if (!e.repeat) _audioKey = inside ? e.code : null;
+  else if (inside !== (e.code === _audioKey)) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+  if (!audioPopover.classList.contains("open")) {
+    if (inside && (e.key === " " || e.key === "Enter")) e.stopPropagation();
+    return;
+  }
+  if (e.key === "Escape") closeAudioPopover();
+  if (inside && e.key !== "m") e.stopPropagation();
+}, true);
+
+musicSlider.addEventListener("input", () => {
+  AudioSettings.setMusicVolume(musicSlider.value / 100);
+  refreshAudioPopover();
+});
+
+sfxSlider.addEventListener("input", () => {
+  AudioSettings.setSfxVolume(sfxSlider.value / 100);
+  refreshAudioPopover();
+});
+
+// "change" fires on release, but also on every repeat of a held arrow key: play once, after the last
+let _sfxPreviewTimer = null;
+sfxSlider.addEventListener("change", () => {
+  clearTimeout(_sfxPreviewTimer);
+  _sfxPreviewTimer = setTimeout(() => SfxPlayer.play("item_pickup"), 100);
+});
+
+musicToggle.addEventListener("click", () => {
+  AudioSettings.toggleMusic();
+  refreshAudioPopover();
 });
 
 // ---------------------------------------------------------------------------
