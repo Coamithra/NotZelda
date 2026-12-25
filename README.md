@@ -14,6 +14,7 @@ A browser-based multiplayer MUD rendered as a Zelda-style top-down visual game. 
 - **Music and atmosphere** — 30+ MP3 tracks (biome ambience, dungeon themes, boss battle themes with choir overlays) with crossfade transitions, plus a library of AI-generated sound effects
 - **Offline soundtrack player** — `/ost` is an installable, offline-capable soundtrack PWA (service-worker cached) separate from the game itself
 - **Player emotes** — `/dance` triggers a looping boogie animation synced across clients
+- **Social commands** — `/roll` dice for the whole room, `/w` and `/r` for private whispers to anyone online, and a "zzz" bubble over players who have been idle for two minutes
 
 ## Controls
 

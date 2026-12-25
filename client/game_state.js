@@ -89,6 +89,8 @@ const G = {
     pendingInputs: [],          // accumulated since last sync flush
     correctionOffset: { x: 0, y: 0 },  // smooth visual correction (decays to 0)
 
+    afk: false,                 // server says we're idle: show the zzz bubble over ourselves too
+
     // Revival
     waitingForRevival: false,   // True when dead + tombstone placed, showing waiting UI
     revivalProgress: null,      // {reviverName, startTime, duration} when being revived

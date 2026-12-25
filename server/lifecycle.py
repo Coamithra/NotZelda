@@ -349,6 +349,9 @@ def send_room_enter(player, msgs: list, exit_direction: str = None):
     if player.room in game.locked_rooms:
         msg["locked"] = True
 
+    if player.afk:
+        msg["afk"] = True
+
     # Tombstones in this room
     room_tombstones = [{"name": ts.name, "x": ts.x, "y": ts.y, "color_index": ts.color_index}
                        for ts in game.tombstones.values() if ts.room_id == player.room]

@@ -14,9 +14,9 @@ from server.constants import (
     GUARD_DESPAWN_TIMEOUT, GUARD_DESPAWN_DISTANCE, GUARD_DESPAWN_GRACE,
     TICK_INTERVAL, COLLISION_GRACE_PERIOD,
     REVIVAL_DURATION, REVIVAL_PROXIMITY, REVIVAL_HP,
-    PLAYER_COLLISION_MARGIN,
+    PLAYER_COLLISION_MARGIN, AFK_TIMEOUT,
 )
-from server.net import send_to, broadcast_to_room, avatars_in_room, player_info
+from server.net import send_to, broadcast_to_room, avatars_in_room, player_info, set_afk
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +112,7 @@ def _apply_damage(player, damage: int, room_id: str, msgs: list,
                 break
     else:
         # Player died
+        set_afk(player, False, msgs)
         msgs.append(("broadcast", room_id, {
             "type": "player_died",
             "name": player.name,
@@ -293,12 +294,15 @@ def _build_spectate_room_msg(room_id, target_name):
     for p in game.players.values():
         if p.room == room_id and p.avatar is not None:
             a = p.avatar
-            players.append({
+            pdata = {
                 "name": p.name,
                 "x": a.x, "y": a.y,
                 "direction": a.direction,
                 "color_index": p.color_index,
-            })
+            }
+            if p.afk:
+                pdata["afk"] = True
+            players.append(pdata)
 
     # Collect tombstones in the target room
     tombstones = []
@@ -574,10 +578,16 @@ def _spirit_jar_revive(player, now, msgs):
 
 
 def _tick_players(now, msgs):
-    """Two-phase death handling: death animation → tombstone or auto-respawn."""
+    """AFK detection, and two-phase death handling: death animation → tombstone or auto-respawn."""
     for player in list(game.players.values()):
         if not player.dead:
+            if player.avatar is not None and now - player.last_active_time >= AFK_TIMEOUT:
+                set_afk(player, True, msgs)
             continue
+        # Idle time doesn't run while dead. Restarting the clock here, before any
+        # revive below or in _tick_revivals, keeps every revive path from
+        # bringing a player back already AFK.
+        player.last_active_time = now
         if player.name in game.tombstones:
             # Phase 2: has tombstone — check manual respawn or orphan
             if player.chose_respawn:
