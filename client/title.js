@@ -11,6 +11,7 @@ const TITLE = {
   animId: null,
   titleMusic: null,
   musicStarted: false,
+  musicLevel: 0,   // fade position of the title music, 0..1
   loginFadeStart: 0,
   W: 240,
   H: 176,
@@ -363,37 +364,41 @@ TITLE._drawText = function (dc, t) {
 // ---------------------------------------------------------------------------
 // Title music (dedicated menu theme)
 // ---------------------------------------------------------------------------
+// Each start has its own Audio. Fades and unlock listeners left over from an
+// earlier start see that theirs is no longer the current one and do nothing.
 TITLE.startMusic = function () {
-  if (this.musicStarted) return;
+  if (this.musicStarted || !MusicPlayer.isEnabled()) return;
   this.musicStarted = true;
-  this.titleMusic = new Audio("music_menu.mp3");
-  this.titleMusic.loop = true;
-  this.titleMusic.volume = 0;
+  this.musicLevel = 0;
+  const audio = new Audio("music_menu.mp3");
+  this.titleMusic = audio;
+  audio.loop = true;
+  audio.volume = 0;
   var self = this;
 
   function beginFade() {
     var startTime = performance.now();
-    var TARGET = 0.3;
     var FADE = 2500;
     function fadeStep() {
-      if (!self.titleMusic) return;
+      if (self.titleMusic !== audio) return;
       var elapsed = performance.now() - startTime;
       var prog = Math.min(1, elapsed / FADE);
-      self.titleMusic.volume = prog * TARGET;
+      self.musicLevel = prog;
+      self.applyMusicVolume();
       if (prog < 1) requestAnimationFrame(fadeStep);
     }
     requestAnimationFrame(fadeStep);
   }
 
-  var p = this.titleMusic.play();
+  var p = audio.play();
   if (p) {
     p.then(function () {
       beginFade();
     }).catch(function () {
       // Autoplay blocked — retry on first user interaction
       function unlock() {
-        if (self.titleMusic) {
-          var r = self.titleMusic.play();
+        if (self.titleMusic === audio) {
+          var r = audio.play();
           if (r) r.catch(function () {});
           beginFade();
         }
@@ -410,7 +415,19 @@ TITLE.startMusic = function () {
   }
 };
 
+// Follows the music volume; 0.3 at the default setting
+TITLE.applyMusicVolume = function () {
+  if (this.titleMusic) this.titleMusic.volume = this.musicLevel * Math.min(1, 0.3 * MusicPlayer.getVolumeScale());
+};
+
+// Music was switched on or off, possibly before login
+TITLE.applyMusicEnabled = function () {
+  if (this.phase === "done") return;
+  if (MusicPlayer.isEnabled()) this.startMusic(); else this.stopMusic();
+};
+
 TITLE.stopMusic = function () {
+  this.musicStarted = false;
   if (!this.titleMusic) return;
   var audio = this.titleMusic;
   var startVol = audio.volume;
@@ -451,6 +468,7 @@ TITLE.showLogin = function () {
 };
 
 TITLE.hide = function () {
+  if (this.phase !== "done") closeAudioPopover();  // it may be open on the login screen
   this.phase = "done";
   if (this.animId) {
     cancelAnimationFrame(this.animId);

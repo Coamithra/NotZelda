@@ -11,13 +11,13 @@ A browser-based multiplayer MUD rendered as a Zelda-style top-down visual game. 
 - **Multi-dungeon system** — Dark Dungeon and Water Temple, each with 8x8 layouts (64 rooms), their own boss, treasure room, locked doors, and keys; the Water Temple adds drifting water-mist FX
 - **AI-powered NPC chat** — talk to NPCs and they respond in character using LLM backends (Claude CLI, Anthropic API, or a local `llama-server` via [LLMFacade](https://github.com/Coamithra/LLMFacade)). NPCs can give gifts, summon guards, and react to player behavior through a forced-choice classification system
 - **Data-driven content** — all tiles, monsters, NPC sprites, and rooms defined in JSON and `.room` files. No hardcoded game content in code
-- **Music and atmosphere** — 30+ MP3 tracks (biome ambience, dungeon themes, boss battle themes with choir overlays) with crossfade transitions, plus a library of AI-generated sound effects
+- **Music and atmosphere** — 30+ MP3 tracks (biome ambience, dungeon themes, boss battle themes with choir overlays) with crossfade transitions, plus a library of AI-generated sound effects; music and effects volumes are set from the speaker button and remembered between visits
 - **Offline soundtrack player** — `/ost` is an installable, offline-capable soundtrack PWA (service-worker cached) separate from the game itself
 - **Player emotes** — `/dance` triggers a looping boogie animation synced across clients
 
 ## Controls
 
-**Desktop**: Arrow keys / WASD to move, Space to attack, Enter to open chat, Escape to close chat, M to toggle music. Type `/help` in-game for the current list.
+**Desktop**: Arrow keys / WASD to move, Space to attack, Enter to open chat, Escape to close chat, Up/Down while chatting for your last 20 messages, M to toggle music. Type `/help` in-game for the current list.
 
 **Mobile**: drag the on-screen joystick to move, tap the sword button to attack, and tap the chat button to open the chat bar. Rotate to landscape for an overlay layout that keeps the full screen as the game canvas.
 

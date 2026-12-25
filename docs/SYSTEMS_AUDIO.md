@@ -21,6 +21,15 @@ audio/
     └── ui/             # npc_chat_open
 ```
 
+## Player Settings
+
+A speaker button (login screen, chat bar, and the touch controls on phones) opens a popover with Music and Effects sliders and a Music on/off button that does the same as `M`. The popover's DOM and keyboard handling are in `client/input.js`, everything else in `client/music.js` and `client/title.js`.
+
+- **Volumes** are 0 to 1: music 0.4 and effects 0.5 by default. The boss choir and the title music have levels of their own (distance-based, and 0.3); both are multiplied by `MusicPlayer.getVolumeScale()`, which is 1 at the default music volume, and stop at 1.
+- **On/off** is `MusicPlayer`'s `enabled`, separate from `playing`. `start()` is called on Connect, on debug auto-login and on every `login_ok`, reconnects included, and does nothing while music is off.
+- **Saving**: `AudioSettings` keeps `amara_audio_music_on`, `amara_audio_music_volume` and `amara_audio_sfx_volume` in `localStorage`, writing only the one the player changed. `/tweak` changes aren't saved. The restore runs after the `registerTweak()` calls, because those take the current value as the parameter's default, and before `TITLE.init()` starts the title music.
+- **iPhone and iPad**: Safari ignores `audio.volume`, so the sliders have no effect there. Music on/off works.
+
 ## SFX Generation Pipeline
 
 ### Manifest

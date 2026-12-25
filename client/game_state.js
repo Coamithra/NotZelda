@@ -160,6 +160,9 @@ const G = {
     chatBar: null,
     chatHint: null,
     chatFocused: false,
+    chatHistory: [],       // last sent lines, oldest first
+    chatHistoryPos: 0,     // index into chatHistory; its length = not browsing
+    chatDraft: "",         // unsent text, kept while browsing
     chatLog: null,
     serverLog: null,
     infoMessages: [],      // [{text, expires}]
